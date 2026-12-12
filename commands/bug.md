@@ -53,6 +53,15 @@ GREEN), reviewers check the fix against it, and the HITL gate still applies.
    ```
    Fix every `reasons` entry except `status`.
 
+4a. **Name the process miss — the lesson.** Fill the report's **Process miss** section (`bugStyle: v2`,
+   enforced): the **Class** (assumption-unverified, precedent-ignored, requirement-gap, test-gap,
+   environment, regression), **why the process missed it** (which stage — research, design, plan,
+   test, review — and what it did not check), and **one Lesson** a future design can apply, with the
+   venues/components/topics it **applies to**. Ask the operator if the class is unclear. A
+   confirmed report's lesson goes into the lessons ledger and is shown to the next design, plan and
+   implementer working on something similar (`lessons_lookup`; `node decision-engine/lessons-ledger.js --summary`
+   counts lessons per class — what the process keeps missing).
+
 5. **Human confirms the triage.** Show the operator the report (summary, severity,
    reproduction, suspected cause) with `AskUserQuestion`. Only the human sets
    `status: confirmed` — never flip it yourself. `critical` severity: also ask whether

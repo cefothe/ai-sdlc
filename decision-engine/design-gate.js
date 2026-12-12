@@ -20,6 +20,10 @@ const { join, isAbsolute, dirname, resolve, sep } = require('node:path');
 const { parsePrd, extractPrdAcceptanceCriteria, isPlaceholderLine } = require('./prd-gate'); // generic frontmatter + section parser
 const { MARKER_TOKEN_RE } = require('./dor-gate');
 const { hasDiagram, stripMermaid } = require('./mermaid');
+const { parseTables } = require('./md-tables');
+const { externalContractsRequired, externalContractIssues } = require('./external-contracts');
+const { designInterviewIssues } = require('./design-interview');
+const { priorArtIssues, priorArtOptedOut } = require('./prior-art');
 
 // Canonical design-doc structure — single source of truth, shared with the
 // template (docs/design/_template.md).
@@ -51,6 +55,12 @@ const SECTION_ALIASES = {
   'Test strategy': ['test strategy', 'testing', 'test plan', 'tests', 'validation', 'qa'],
   // Conditional (see IDENTIFIER_TRIGGER_RE): required only when the design introduces a generated key.
   'Identifier walkthrough': ['identifier walkthrough', 'identifier design', 'idempotency', 'key design', 'reference design'],
+  // Conditional (see external-contracts.js): required when the design integrates a system it does not own.
+  'External contracts': ['external contract', 'external api', 'third-party', 'third party', 'upstream contract', 'venue contract'],
+  // v2 designs: how similar problems are already solved, by others and by us (see prior-art.js).
+  'Prior art': ['prior art', 'precedent', 'similar solutions', 'related work'],
+  // v2 designs: the operator's answers to the design questions (see design-interview.js).
+  'Design interview': ['design interview', 'design questions', 'operator answers'],
 };
 
 const ADR_REF_RE = /\bDEC-\d{4}\b/g;
@@ -100,19 +110,6 @@ const IDENTIFIER_TRIGGER_RE = /\bidempotency[ _-]?keys?\b|\b\w+_ref\b|\bdedup(?:
 const MIN_FORMAT_ROWS = 2;
 const MIN_SCENARIO_ROWS = 3;
 
-// Markdown tables in a section: [{ header: string, rows: string[] }].
-function parseTables(content) {
-  const tables = [];
-  let current = null;
-  for (const raw of String(content || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!/^\|.*\|$/.test(line)) { current = null; continue; }
-    if (/^\|[\s:|-]+\|$/.test(line)) continue;
-    if (!current) { current = { header: line, rows: [] }; tables.push(current); } else current.rows.push(line);
-  }
-  return tables;
-}
-
 function identifierWalkthroughIssues(sections, markdown) {
   if (!IDENTIFIER_TRIGGER_RE.test(stripMermaid(markdown))) return [];
   const sec = findSection(sections, 'Identifier walkthrough');
@@ -155,6 +152,36 @@ function decisionReasonIssues(sections) {
     : [];
 }
 
+// External-contract evidence and the operator's design interview (v2 designs).
+// Contracts are required when the design integrates a system it does not own;
+// the interview is always required, and adds the "assumed outside behaviour" question
+// for integrations.
+function evidenceIssues(sections, external, { pathExists, precedent = true } = {}) {
+  const issues = [];
+  const advisory = [];
+  const priorArt = findSection(sections, 'Prior art');
+  if (precedent && (!priorArt || !priorArt.hasContent)) {
+    issues.push({ code: 'prior-art-missing', section: 'Prior art', message: 'design has no "Prior art" section — study how others and our own sibling implementations already solve this (precedent table: what we take, what we reject and why, evidence) before choosing a way. Set `priorArt: none` in the frontmatter only when the change introduces no new approach' });
+  } else if (priorArt && priorArt.hasContent) {
+    issues.push(...priorArtIssues(priorArt.content, { pathExists }));
+  }
+  const contracts = findSection(sections, 'External contracts');
+  if (external && (!contracts || !contracts.hasContent)) {
+    issues.push({ code: 'external-contracts-missing', section: 'External contracts', message: 'design integrates a system it does not own but has no "External contracts" section — one table row per external call (auth, rate limit / cost, pagination, nullable fields, errors, Verified with date and evidence). Set `externalContracts: none` in the frontmatter only when nothing external is called' });
+  } else if (contracts && contracts.hasContent) {
+    const res = externalContractIssues(contracts.content);
+    issues.push(...res.issues);
+    advisory.push(...res.advisory);
+  }
+  const interview = findSection(sections, 'Design interview');
+  if (!interview || !interview.hasContent) {
+    issues.push({ code: 'design-interview-missing', section: 'Design interview', message: 'design has no "Design interview" section — ask the operator why this is being built, which alternatives lost, what a failure costs (and which outside behaviour is assumed) and record the answers' });
+  } else {
+    issues.push(...designInterviewIssues(interview.content, { external, precedent }));
+  }
+  return { issues, advisory };
+}
+
 // Accepts "AC1", "AC-1", "AC #1", "AC 1".
 function referencesAc(content, n) {
   return new RegExp(`\\bAC[\\s#-]*${n}\\b`, 'i').test(content);
@@ -169,8 +196,13 @@ function headingMatchesSection(heading, name) {
   return aliasesFor(name).some((a) => h.includes(a));
 }
 
+// Sections that have their own dedicated gate never satisfy another section by alias
+// ("External contracts" contains "contract", an alias of Interfaces).
+const DEDICATED_SECTIONS = ['Identifier walkthrough', 'External contracts', 'Design interview', 'Prior art'];
+
 function findSection(sections, name) {
-  return sections.find((s) => headingMatchesSection(s.heading, name));
+  const dedicated = (heading) => DEDICATED_SECTIONS.some((d) => d !== name && headingMatchesSection(heading, d));
+  return sections.find((s) => headingMatchesSection(s.heading, name) && (DEDICATED_SECTIONS.includes(name) || !dedicated(s.heading)));
 }
 
 // Pure. Optional cross-artifact inputs (supplied by evaluateDesignFile):
@@ -220,7 +252,7 @@ function featureArchitectureIssues(sections, architecture, feature) {
     : [];
 }
 
-function evaluateDesign(markdown, { path = '<design>', prdAcceptanceCriteria, decisions, architecture, featureArchitecture } = {}) {
+function evaluateDesign(markdown, { path = '<design>', prdAcceptanceCriteria, decisions, architecture, featureArchitecture, pathExists } = {}) {
   const { frontmatter, sections } = parsePrd(markdown);
   const status = (frontmatter.status || '').toString().toLowerCase();
 
@@ -257,9 +289,12 @@ function evaluateDesign(markdown, { path = '<design>', prdAcceptanceCriteria, de
   // New designs only: `designStyle: v2` (scaffolded by the template) opts in; older designs keep passing.
   const advisoryExtra = [];
   if (String(frontmatter.designStyle || '').toLowerCase() === 'v2') {
-    substanceIssues.push(...identifierWalkthroughIssues(sections, markdown), ...decisionReasonIssues(sections));
+    const external = externalContractsRequired(frontmatter, stripMermaid(markdown));
+    const evidence = evidenceIssues(sections, external, { pathExists, precedent: !priorArtOptedOut(frontmatter) });
+    substanceIssues.push(...identifierWalkthroughIssues(sections, markdown), ...decisionReasonIssues(sections), ...evidence.issues);
+    advisoryExtra.push(...evidence.advisory);
   } else {
-    advisoryExtra.push({ code: 'design-style-legacy', message: 'design does not set designStyle: v2 — its identifier walkthrough and per-decision reasons are not checked' });
+    advisoryExtra.push({ code: 'design-style-legacy', message: 'design does not set designStyle: v2 — its identifier walkthrough, per-decision reasons, external-contract evidence and design interview are not checked' });
   }
 
   const testSec = findSection(sections, 'Test strategy');
@@ -396,10 +431,11 @@ function evaluateDesignFile(designPath, { root, prdPath } = {}) {
   const { evaluateArchitectureRoot, ARCHITECTURE_PATH } = require('./architecture-context');
   const architecture = evaluateArchitectureRoot(projectRoot) || undefined;
   const featureArchitecture = architecture && !architecture.scaffold ? featureArchitectureFor(architecture, frontmatter, designPath, ARCHITECTURE_PATH) : undefined;
-  return evaluateDesign(markdown, { path: designPath, prdAcceptanceCriteria, decisions, architecture, featureArchitecture });
+  const pathExists = (rel) => { const full = resolveInside(projectRoot, rel); return !!full && existsSync(full); };
+  return evaluateDesign(markdown, { path: designPath, prdAcceptanceCriteria, decisions, architecture, featureArchitecture, pathExists });
 }
 
-module.exports = { evaluateDesign, evaluateDesignFile, identifierWalkthroughIssues, decisionReasonIssues, IDENTIFIER_TRIGGER_RE, declaredNewComponents, findSection, resolveInside, REQUIRED_SECTIONS, SECTION_ALIASES, SUBSTANCE_RULES, headingMatchesSection };
+module.exports = { evaluateDesign, evaluateDesignFile, evidenceIssues, identifierWalkthroughIssues, decisionReasonIssues, IDENTIFIER_TRIGGER_RE, declaredNewComponents, findSection, resolveInside, REQUIRED_SECTIONS, SECTION_ALIASES, SUBSTANCE_RULES, headingMatchesSection };
 
 // CLI: node decision-engine/design-gate.js docs/design/<slug>.md
 if (require.main === module) {

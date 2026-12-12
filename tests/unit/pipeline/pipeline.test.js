@@ -164,6 +164,28 @@ describe('steps: pure primitives', () => {
     expect(steps.parseDeveloperReturn(validDevReturn).commitSha).toBe('abc123');
   });
 
+  test('parseDeveloperReturn accepts a contradictions-only return (no commit) and keeps them', () => {
+    const c = [{ call: 'GET /candlesticks', expected: 'cost 10', observed: 'cost 50', evidence: 'x-ratelimit-cost header' }];
+    const r = steps.parseDeveloperReturn({ contradictions: c });
+    expect(r.contradictions).toEqual(c);
+    expect(r.commitSha).toBe('');
+    expect(steps.parseDeveloperReturn(validDevReturn).contradictions).toEqual([]);
+  });
+
+  test('formatContradictions renders expected vs observed with evidence', () => {
+    expect(steps.formatContradictions([{ call: 'GET /pools', expected: 'mu set', observed: 'mu null', evidence: '2026-12-04 probe' }, 'bare'])).toEqual([
+      'GET /pools: expected mu set, observed mu null (2026-12-04 probe)',
+      'bare: expected ?, observed ?',
+    ]);
+  });
+
+  test('the developer prompt carries the assumption stop rule and the contradictions field', () => {
+    const { prompt } = steps.buildDeveloperPrompt({ task: parseTask(taskMarkdown('To Do')), branch: 'b' });
+    expect(prompt).toMatch(/ASSUMPTIONS/);
+    expect(prompt).toMatch(/External contracts table/);
+    expect(prompt).toMatch(/contradictions\[\]/);
+  });
+
   test('computeReviewDiff returns the REAL patch, not the summary', () => {
     const patch = 'diff --git a/src/a.js b/src/a.js\n+const x = 1;';
     const stat = 'src/a.js | 1 +';
@@ -279,6 +301,26 @@ describe('executePipeline', () => {
     evaluateDor, dorConfig: WARN, projectRoot: ROOT,
     spawn: async ({ type }) => (type === 'developer' ? validDevReturn : { approved: true, findings: [] }),
     ...extra,
+  });
+
+  test('an implementer that reports a contradicted assumption halts the run before review', async () => {
+    const { dir, taskFilePath, task, completedDir } = setup();
+    try {
+      const reviewed = [];
+      const spawn = async ({ type }) => {
+        if (type === 'developer') return { contradictions: [{ call: 'GET /candlesticks', expected: 'cost 10', observed: 'cost 50', evidence: 'header' }] };
+        reviewed.push(type);
+        return { approved: true, findings: [] };
+      };
+      const r = await executePipeline(baseOpts({ task, taskFilePath, completedDir, spawn, worktreePath: path.join(dir, '.worktrees', 'c') }));
+      expect(r.ok).toBe(false);
+      expect(r.abortedAt).toBe('implement');
+      expect(r.reasons[0]).toMatch(/assumption contradicted.*GET \/candlesticks: expected cost 10, observed cost 50/);
+      expect(r.steps.contradictions).toHaveLength(1);
+      expect(reviewed).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('happy path: admits, implements, reviews approve, finalizes, opens PR, cleans up', async () => {

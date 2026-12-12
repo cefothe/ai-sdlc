@@ -14,6 +14,8 @@
 //   specLookup           the full spec block (PRD/design or bug report +
 //                        architecture slice) for a backlog task
 //   decisionLookup       one ADR in full
+//   referenceLookup      the repo's recorded probes, spikes, validation reports and
+//                        guides about outside systems: list, search, or read one
 //
 // Every function returns plain text and never throws on a missing document —
 // it says what is missing instead.
@@ -153,4 +155,4 @@ function decisionLookup(root, { id } = {}) {
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { architectureLookup, architectureContracts, productLookup, specLookup, decisionLookup };
+module.exports = { architectureLookup, architectureContracts, productLookup, specLookup, decisionLookup, referenceLookup: (root, args, opts = {}) => require('./reference-docs').referenceLookup(root, args, opts.reference), lessonsLookup: (root, args) => require('./lessons-ledger').lessonsLookup(root, args) };

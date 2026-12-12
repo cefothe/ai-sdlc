@@ -222,6 +222,19 @@ function evaluatePrd(markdown, { path = '<prd>', productContext } = {}) {
     if (String(frontmatter.acStyle || '').toLowerCase() === 'v2') substanceIssues.push(...acceptanceCriterionIssues(acceptanceCriteria));
     else advisoryExtra.push({ code: 'ac-style-legacy', message: 'PRD does not set acStyle: v2 — its acceptance criteria are not checked for a Why, a single outcome and no implementation detail' });
   }
+  // New PRDs only: `interviewStyle: v2` (scaffolded by the template) requires the operator's
+  // recorded answers to the discovery questions; older PRDs keep passing with an advisory.
+  if (String(frontmatter.interviewStyle || '').toLowerCase() === 'v2') {
+    const { prdInterviewIssues, prdIsExternal } = require('./prd-interview');
+    const interview = findSection(sections, 'Discovery interview');
+    if (!interview || !interview.hasContent) {
+      substanceIssues.push({ code: 'prd-interview-missing', section: 'Discovery interview', message: 'PRD has no "Discovery interview" section — ask the operator who is hurt and what it costs, what success is worth, why now, what else could solve it (and which outside systems it depends on) and record each answer' });
+    } else {
+      substanceIssues.push(...prdInterviewIssues(interview.content, { external: prdIsExternal(frontmatter, markdown) }));
+    }
+  } else {
+    advisoryExtra.push({ code: 'interview-style-legacy', message: 'PRD does not set interviewStyle: v2 — the operator\'s discovery interview (why, cost today, why now, alternatives) is not checked' });
+  }
   const metrics = findSection(sections, 'Success metrics');
   if (metrics && metrics.hasContent && !looksMeasurable(metrics.content)) {
     substanceIssues.push({ code: 'metric-not-measurable', section: 'Success metrics', message: 'Success metrics state no number, percentage, threshold or percentile — give each a measurable target' });

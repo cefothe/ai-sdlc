@@ -416,6 +416,13 @@ async function runPipeline(opts, ctx) {
         developer = steps.parseDeveloperReturn(devReturn);
       }
 
+      // An implementer that met a different reality than the design assumed stops the run:
+      // a human decides whether the design or the code is wrong, nothing is reviewed or pushed.
+      if (developer && developer.contradictions && developer.contradictions.length) {
+        result.steps.contradictions = developer.contradictions;
+        return abort('implement', [`assumption contradicted by the real system — a human decides whether the design or the code is wrong: ${steps.formatContradictions(developer.contradictions).join('; ')}`], result);
+      }
+
       // Pace on the REAL change (first iteration): sizes the review team and
       // decides a draft PR. The HITL floor and trust apply here too.
       if (iter === 0 && flow && flow.pace && flow.pace.enabled && runner) {

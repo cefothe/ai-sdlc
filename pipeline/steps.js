@@ -193,6 +193,17 @@ function formatPlanContext(planStr, { maxChars = PLAN_MAX_CHARS } = {}) {
   ].join('\n');
 }
 
+// The how-and-why stop rule: the design's External contracts and the plan are
+// assumptions about systems we do not own, checked against the real thing while coding.
+const ASSUMPTION_RULES = [
+  'ASSUMPTIONS — how to treat the outside world:',
+  '- Every call to a system we do not own is specified by the design\'s External contracts table (rate limit / cost, pagination, nullable fields, errors). Code to that row, and handle each stated null and error.',
+  '- When you first run against the real endpoint (or its recorded fixture) and what you see DISAGREES with a row or with the plan — a different cost header, a field that is null or absent, another status or error body, a different type — STOP coding around it.',
+  '- Do not adapt silently. Record it in `contradictions[]` as { call, expected, observed, evidence } and return without committing the workaround; a human decides whether the design or the code is wrong.',
+  '- A call the design never listed is also a contradiction: do not add one, report it.',
+  '- PRECEDENT: the design\'s Prior art names sibling implementations in this repo. Read each before writing the code it parallels, follow its structure (limits, error mapping, identifiers, status handling), and where you depart say why in `summary`. A sibling that already handles a case the new code must not be re-derived.',
+].join('\n');
+
 function buildDeveloperPrompt({ task, branch, cxpakContext, capabilityGuidance, decisionsContext, specContext, planContext }) {
   const fm = task.frontmatter || {};
   const acs = (task.acceptanceCriteria || []).map((a, i) => `  ${i + 1}. ${a.text}`).join('\n');
@@ -212,26 +223,40 @@ function buildDeveloperPrompt({ task, branch, cxpakContext, capabilityGuidance, 
   }
   if (capabilityGuidance) lines.push(capabilityGuidance, '');
   lines.push(CONTEXT_TOOLS_GUIDANCE, '');
-  lines.push('Implement the contract exactly. Return JSON: { commitSha, filesChanged[], filesChangedExternal[], verifications[], summary }.');
+  lines.push(ASSUMPTION_RULES, '');
+  lines.push('Implement the contract exactly. Return JSON: { commitSha, filesChanged[], filesChangedExternal[], verifications[], summary, contradictions[] }.');
   return { prompt: lines.join('\n') };
 }
 
 // Step 6 — parse + validate the developer's structured return.
 function parseDeveloperReturn(ret) {
   if (!ret || typeof ret !== 'object') throw new Error('developer return is not an object');
-  if (typeof ret.commitSha !== 'string' || ret.commitSha.length === 0) {
-    throw new Error('developer return missing commitSha — no commit was produced');
-  }
-  if (!Array.isArray(ret.verifications) || ret.verifications.length === 0) {
-    throw new Error('developer return missing verifications — cannot confirm the work ran');
+  const contradictions = Array.isArray(ret.contradictions) ? ret.contradictions : [];
+  // A return that reports a contradicted assumption stops the run for a human; it has no commit to show.
+  if (!contradictions.length) {
+    if (typeof ret.commitSha !== 'string' || ret.commitSha.length === 0) {
+      throw new Error('developer return missing commitSha — no commit was produced');
+    }
+    if (!Array.isArray(ret.verifications) || ret.verifications.length === 0) {
+      throw new Error('developer return missing verifications — cannot confirm the work ran');
+    }
   }
   return {
-    commitSha: ret.commitSha,
+    commitSha: typeof ret.commitSha === 'string' ? ret.commitSha : '',
     filesChanged: ret.filesChanged || [],
     filesChangedExternal: ret.filesChangedExternal || [],
-    verifications: ret.verifications,
+    verifications: Array.isArray(ret.verifications) ? ret.verifications : [],
     summary: ret.summary || '',
+    contradictions,
   };
+}
+
+// One line per contradiction the implementer reported: what the design/plan said vs what the real system did.
+function formatContradictions(contradictions) {
+  return (contradictions || []).map((c) => {
+    const x = c && typeof c === 'object' ? c : { call: String(c) };
+    return `${x.call || 'unknown call'}: expected ${x.expected || '?'}, observed ${x.observed || '?'}${x.evidence ? ` (${x.evidence})` : ''}`;
+  });
 }
 
 // Compute the REAL diff a cross-harness reviewer must see — the actual changed
@@ -394,7 +419,7 @@ function cleanupTask({ worktreePath }) {
 
 module.exports = {
   slugify, sweepMergedWorktrees, validateTaskStep, computeBranchName, setupWorktree,
-  beginTask, buildDeveloperPrompt, formatPlanContext, formatDecisionsContext, taskDescription, CONTEXT_TOOLS_GUIDANCE, parseDeveloperReturn, computeReviewDiff, buildReviewPrompts,
+  beginTask, buildDeveloperPrompt, formatPlanContext, formatDecisionsContext, formatContradictions, ASSUMPTION_RULES, taskDescription, CONTEXT_TOOLS_GUIDANCE, parseDeveloperReturn, computeReviewDiff, buildReviewPrompts,
   aggregateVerdicts, finalizeTask, pushAndPr, siblingPrs, cleanupTask,
   DEFAULT_BRANCH_PATTERN, FALLBACK_SLUG, SEVERITIES, ACTIVE_TASK_SENTINEL,
 };

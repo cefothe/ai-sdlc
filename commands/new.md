@@ -118,6 +118,19 @@ admitted for dispatch until its design doc is approved.
    records it in the feature's own PR). Never touch `docs/architecture/overview.md`
    from a PRD — architecture changes belong to `/ai-sdlc:design`.
 
+4a-bis. **Interview the operator about the business case — the answers go in the PRD.**
+   Ask with `AskUserQuestion`, one question per call, never answered by an agent, and
+   record each answer, the person's name and the date in the PRD's **Discovery interview**
+   table (`prd-gate` enforces it for `interviewStyle: v2`, the template default):
+   1. Who is hurt by this today, and what does it cost them (money, time, risk)?
+   2. What is success worth to the business, and how will we know?
+   3. Why now — what happens if we do not build it?
+   4. What else could solve this (buy, a manual process, doing nothing), and why not?
+   5. *(integrations)* Which outside systems or data does it depend on, and who owns the access?
+   Read back what the panel proposed for each and ask the operator to confirm or correct it;
+   a panel answer the operator did not give is not an answer. Follow up on anything vague
+   ("it would be nice") until it names a person, a number or a consequence.
+
 4b. **Clarify (before approval).** Surface ambiguity so the human approves a
    *resolved* PRD, not a vague one. Run the deterministic clarify gate:
    ```bash

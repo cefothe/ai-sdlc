@@ -162,6 +162,17 @@ A ticket should finish **as fast as possible with enough confidence** — not wa
    any contradictions, orphan steps, or scope creep vs the PRD non-goals? Surface
    its findings; act on `ac-coverage-gap` advisories before proceeding.
 
+4b-bis. **Plan HOW checks and operator confirmations.** For a task whose design is
+   `designStyle: v2`, `analyze-gate.js` (run above, now with the design) also checks the plan:
+   **`plan-maps-acs`** (every PRD AC1..ACn is named against the step that delivers it),
+   **`plan-handles-external-calls`** (every call in the design's External contracts table is
+   named, with how rate limit/cost, nulls and errors are handled) and
+   **`plan-confirms-provisional-contracts`**. For every External contracts row that is not
+   verified (rests on a spike, or says assumed/TBD), ask the operator with `AskUserQuestion`
+   whether to build on it as stated, and record the answer in the plan as an
+   `## Operator confirmations` table — `| Call | Confirmation | Confirmed by | Date |` with a
+   person's name, never an agent's. Do not implement until the gate passes.
+
 4c. **Acquire structured context (cxpak) — REQUIRED before implementing.** Get a
    **token-budgeted** structural pack and feed it into the implementer's prompt —
    the measured **d=1.82** pre-action lever (R7/R8), the whole reason the framework
@@ -204,6 +215,14 @@ A ticket should finish **as fast as possible with enough confidence** — not wa
       it and take it over yourself, then continue.
    4. Implement the manifest's `local: false` entries with the normal implementer.
    The unattended pipeline does exactly this (`pipeline/node-executor.js`).
+
+4d. **Stop on a contradicted assumption.** Tell every implementer (the prompt carries the
+   `ASSUMPTIONS` rule): when the real endpoint or its fixture disagrees with an External
+   contracts row or the plan — another cost, a null or absent field, a different status or
+   error body — it must not code around it. It returns `contradictions[]`
+   (`{call, expected, observed, evidence}`) without a workaround commit; the run **halts for
+   a human** (`abortedAt: implement`) who decides whether the design or the code is wrong,
+   and the design is corrected before the task resumes.
 
 5. **Implement — parallel when the plan decomposes.** If there is no manifest and the plan (step 4) yields
    **≥2 file-disjoint work streams**, implement them **in parallel via Native Teams**;

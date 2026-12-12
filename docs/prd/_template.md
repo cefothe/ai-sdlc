@@ -4,6 +4,7 @@ owner: ''              # who owns this PRD
 featureId: ''          # kebab slug; must match the task's specRef.featureId
 relatedAdrs: []        # DEC-NNNN references, if any
 acStyle: v2            # v2 = each AC is one observable outcome + a "Why:" and names no formats/field names (enforced)
+interviewStyle: v2     # v2 = the operator's recorded answers in a Discovery interview section (enforced); omit for legacy PRDs
 ---
 
 # PRD: <Feature Name>
@@ -48,3 +49,14 @@ acStyle: v2            # v2 = each AC is one observable outcome + a "Why:" and n
 
 ## Open questions
 <Anything to resolve BEFORE approval — each may become a Decision (ADR). Mark answered ones "→ answer" or write "None". Unresolved questions block approval.>
+
+## Discovery interview
+<REQUIRED (interviewStyle v2). Ask the operator with AskUserQuestion BEFORE the PRD is approved and record each answer in their words — an agent cannot answer for them. Enforced by prd-gate; the business case lives here, not in the panel's prose.>
+
+| Question | Answer | Answered by | Date |
+|---|---|---|---|
+| Who is hurt by this today, and what does it cost them (money, time, risk)? | <answer, >= 20 chars> | <name> | <YYYY-MM-DD> |
+| What is success worth to the business, and how will we know? | <answer> | <name> | <YYYY-MM-DD> |
+| Why now — what happens if we do not build it? | <answer> | <name> | <YYYY-MM-DD> |
+| What else could solve this (buy, a manual process, doing nothing), and why not? | <answer> | <name> | <YYYY-MM-DD> |
+| Which outside systems or data does this depend on, and who owns the access? (integrations only) | <answer> | <name> | <YYYY-MM-DD> |

@@ -6,6 +6,7 @@
 const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const yaml = require('js-yaml');
+const { DEFAULTS: REFERENCE_DEFAULTS } = require('../decision-engine/reference-docs');
 
 const FLOW_FILE = join('.ai-sdlc', 'flow.yaml');
 
@@ -36,6 +37,8 @@ const DEFAULTS = {
   plan: { commit: true },          // commit docs/plans/<task>.md and report plan drift
   budget: { maxCostUsd: 0, maxCalls: 0, maxMinutes: 60 }, // per-run caps; 0 = no cap. A ticket should finish in an hour.
   metrics: { owners: {} },         // delivery-metric → owner who acts when it goes red
+  // Recorded evidence about outside systems (spikes, probes, validation, guides) injected into the spec block.
+  reference: { dirs: REFERENCE_DEFAULTS.dirs, maxDocs: REFERENCE_DEFAULTS.maxDocs, maxChars: REFERENCE_DEFAULTS.maxChars },
   monorepo: {
     projects: [],            // [path | {name, path}] — empty = detect from workspace manifests
     autoDetect: true,

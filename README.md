@@ -251,7 +251,7 @@ the stages that need it.
   (`node decision-engine/mermaid.js <doc> --require component,sequence,er` checks one doc).
 - **Pull, not only push:** the `ai-sdlc-context` MCP server (`mcp/context-server.js`) serves
   `architecture_lookup`, `architecture_contracts`, `product_lookup`, `spec_lookup` and
-  `decision_lookup` to every agent mid-task; cxpak gives token-budgeted code context.
+  `decision_lookup` and `reference_lookup` (recorded spikes, probes and guides), `lessons_lookup` (rules past bugs taught) to every agent mid-task; cxpak gives token-budgeted code context.
 - **Kept current:** a PRD adds new personas/terms/baselines to the product context; a design
   that adds a component (`New component: <name>`) must list it in the overview with its own
   component doc; a design needs its feature architecture and may change only the components it

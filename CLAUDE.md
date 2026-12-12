@@ -202,6 +202,25 @@ component docs; conformance gets them as `expectedComponents` (`outside-feature-
 owners of its open + completed tasks' reference paths) and candidate overview contracts; `--apply` scaffolds
 `components:` from it and `/ai-sdlc:migrate` step 4 has architects write the rest from the code; `feature-architecture.js --matrix` prints feature × component.
 
+## Evidence before design (external contracts, interview, reference docs)
+
+A design that calls a system it does not own must show the contract was **probed**, and the
+operator's reasons must be in the design, in their words. Enforced for `designStyle: v2`.
+
+| Piece | Where |
+|---|---|
+| External contracts gate: one table row per external call (Call, Auth, Rate limit / cost, Pagination, Nullable / optional fields, Errors, Verified). Verified needs a date + evidence (probe, sample, fixture); a spike-only row is advisory (provisional); assumed / TBD blocks. Required when frontmatter `externalContracts: required`, a `labels` entry is integration/api/external/webhook, or the text names a third-party / venue API / webhook; `externalContracts: none` opts out | `decision-engine/external-contracts.js`, wired in `design-gate.js` (`evidenceIssues`) |
+| Design interview gate: a Question / Answer / Answered by / Date table covering why (business), alternatives, failure cost, and (integrations) assumed outside behaviour; answers >= 20 chars and attributed to a person, never an agent. `design.md` step 3d asks via `AskUserQuestion` | `decision-engine/design-interview.js` |
+| Reference docs: `docs/spikes`, `docs/guides`, `docs/validation` (flow.yaml `reference.dirs/maxDocs/maxChars`) — docs the task text **cites by path** or that declare a matching frontmatter `topics:` (also tags/venues/labels/covers) are appended to the spec block as VERIFIED REFERENCE; docs matching only by file name/title (>= 3 distinctive terms) are one "possibly related" line — measured on premia_v3 (40 docs), name matches were right only about half the time, so projects should tag docs with `topics:`; `reference_lookup` (MCP) lists, searches and reads them | `decision-engine/reference-docs.js`, `spec-context.js`, `context-lookup.js`, `mcp/context-server.js` |
+| Discovery interview (PRD): Question / Answer / Answered by / Date covering who is hurt and what it costs today, what success is worth, why now, what else could solve it, and (integrations) the outside systems depended on and who owns the access; same rules as the design interview. Enforced for PRDs with `interviewStyle: v2`; `new.md` step 4a-bis asks via `AskUserQuestion` | `decision-engine/prd-interview.js`, wired in `prd-gate.js` |
+| Plan HOW checks (analyze gate, designs with `designStyle: v2`): `plan-maps-acs` (every AC1..ACn named against a step), `plan-handles-external-calls` (every External contracts call named), `plan-confirms-provisional-contracts` (each unverified/spike-only call has an `## Operator confirmations` row — Call / Confirmation / Confirmed by / Date — by a person). `execute.md` step 4b-bis | `decision-engine/analyze-gate.js` (`planHowChecks`) |
+| Stop on a contradicted assumption: the implementer prompt carries `ASSUMPTIONS` (code to the External contracts row; on a mismatch return `contradictions[] = {call, expected, observed, evidence}` with no workaround commit); `executePipeline` aborts `implement` for a human | `pipeline/steps.js` (`ASSUMPTION_RULES`, `formatContradictions`), `pipeline/execute.js` |
+| Prior art gate: a design researches how similar problems are already solved BEFORE choosing a way — a precedent table (Precedent / Kind / What it does / We take / We reject (and why) / Evidence), >= 2 external (URL or docs path) and >= 1 internal sibling implementation (repo path that must exist), or a `No … precedent: searched …` line; `priorArt: none` opts out. The interview adds a precedent question. The plan must name each internal precedent (`plan-follows-precedent`) and the implementer prompt tells it to read and follow the sibling (`PRECEDENT` rule). `design.md` step 1a | `decision-engine/prior-art.js`, `design-gate.js`, `analyze-gate.js`, `pipeline/steps.js` |
+| Lessons ledger: a bug report with `bugStyle: v2` has a **Process miss** (Class, Why the process missed it, Lesson, Applies to); confirmed reports' lessons are appended to the spec block for tasks that match (Applies-to terms, or >= 3 shared terms) as LESSONS FROM PAST BUGS and served by `lessons_lookup`; `node decision-engine/lessons-ledger.js --summary` counts lessons per class. `bug.md` step 4a, `design.md` step 1a | `decision-engine/lessons-ledger.js`, `bug-gate.js`, `spec-context.js` |
+| Shared interview engine and markdown table parser | `decision-engine/interview-gate.js`, `decision-engine/md-tables.js` |
+
+`design.md` step 1b now starts from `reference_lookup`, then probes every call live and fills the table.
+
 ## Context on demand, conformance, monorepo
 
 - **Pull context (MCP):** `mcp/context-server.js` (dependency-free stdio MCP, registered as

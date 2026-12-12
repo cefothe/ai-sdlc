@@ -5,6 +5,7 @@ severity: ''             # critical | major | minor | trivial
 source: ''               # where it was reported: issue URL, incident id, support ticket, test run
 relatedPrd: ''           # docs/prd/<slug>.md of the feature this regresses, if any
 relatedAdrs: []          # DEC-NNNN the fix must honor, if any
+bugStyle: v2             # v2 = a Process miss section whose Lesson feeds the lessons ledger (enforced); omit for legacy reports
 ---
 
 # Bug: <one-line symptom>
@@ -38,3 +39,10 @@ relatedAdrs: []          # DEC-NNNN the fix must honor, if any
 
 ## Suspected cause
 <Where the defect likely lives (files/functions) and why — or "Unknown" with what was ruled out. The implementer fixes the root cause, not the symptom.>
+
+## Process miss
+<REQUIRED (bugStyle v2). Which part of the process let this through, and the one rule that would have stopped it. Enforced by bug-gate; confirmed reports feed the lessons ledger, which is shown to the next design, plan and implementer working on something similar.>
+- Class: <assumption-unverified | precedent-ignored | requirement-gap | test-gap | environment | regression | other>
+- Why the process missed it: <the stage (research, design, plan, test, review) and what it did not check — e.g. "the design assumed a candle request costs 10 tokens and no probe read the cost header">
+- Lesson: <one rule a future design can apply — e.g. "Weigh the limiter by the venue's per-endpoint cost header, never one token per request">
+- Applies to: <venues, components, topics this lesson is for, comma-separated — e.g. kalshi, rate limit, candles>
