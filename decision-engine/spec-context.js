@@ -19,6 +19,8 @@ const { headingMatchesSection: bugHeadingMatches } = require('./bug-gate');
 const { formatArchitectureContext, ARCHITECTURE_PATH } = require('./architecture-context');
 const { featureArchitecturePath, declaredComponents, headingMatchesSection: featureHeadingMatches } = require('./feature-architecture');
 const { projectsForPaths } = require('./monorepo');
+const { formatReferenceContext } = require('./reference-docs');
+const { formatLessonsContext } = require('./lessons-ledger');
 
 const DEFAULT_MAX_CHARS = 24000;
 const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9_.-]*$/i;
@@ -39,7 +41,7 @@ const FEATURE_PRIORITY = [
   'Components', 'Contracts', 'Interactions', 'Data ownership', 'Quality attributes', 'Journey', 'Decisions',
 ];
 const DESIGN_PRIORITY = [
-  'Identifier walkthrough', 'Data model', 'Interfaces', 'Data flow', 'Architecture', 'Test strategy',
+  'Identifier walkthrough', 'Data model', 'Interfaces', 'External contracts', 'Prior art', 'Data flow', 'Architecture', 'Test strategy',
   'Risks', 'Decisions', 'Context',
 ];
 
@@ -187,10 +189,16 @@ function buildSpecForTask(root, task, opts = {}) {
     texts, path: join(p.path, ARCHITECTURE_PATH),
     paths: paths.filter((x) => x.startsWith(`${p.path}/`)).map((x) => x.slice(p.path.length + 1)),
   })).filter(Boolean);
-  const text = [formatSpecContext(spec, opts), architecture, ...projectSlices].filter(Boolean).join('\n\n') || null;
+  // Recorded probes/spikes/guides about the outside systems the task touches (docs/spikes, docs/guides, docs/validation).
+  const reference = formatReferenceContext(root, texts, opts.reference);
+  // Rules past bugs taught, for the work this task is about (docs/bugs Process miss sections).
+  const lessons = formatLessonsContext(root, texts, opts.lessons);
+  const text = [formatSpecContext(spec, opts), architecture, ...projectSlices, reference, lessons].filter(Boolean).join('\n\n') || null;
   return {
     text,
     architectureInjected: !!architecture || projectSlices.length > 0,
+    referenceInjected: !!reference,
+    lessonsInjected: !!lessons,
     kind: spec.bug ? 'bug' : 'feature',
     bugPath: spec.bug ? spec.bug.path : null,
     prdPath: spec.prd ? spec.prd.path : null,

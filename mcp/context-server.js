@@ -46,6 +46,18 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'DEC-NNNN' } }, required: ['id'] },
     run: (root, args) => lookup.decisionLookup(root, args),
   },
+  {
+    name: 'reference_lookup',
+    description: 'The repo\'s recorded evidence about outside systems — spike findings, live-probe reports, validation runs and field-mapping guides (docs/spikes, docs/guides, docs/validation). No arguments lists them; `query` (venue, vendor, endpoint, feature terms) finds the related ones; `path` reads one in full. Call it BEFORE designing or coding against an external API: what a probe already proved (rate-limit cost, null fields, field meanings) beats an assumption.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Venue, vendor, endpoint or feature terms' }, path: { type: 'string', description: 'Repo-relative path of a reference doc from a listing' } } },
+    run: (root, args, opts) => lookup.referenceLookup(root, args, opts),
+  },
+  {
+    name: 'lessons_lookup',
+    description: 'Rules this repo learned from past bugs (the "Process miss" lessons of confirmed bug reports in docs/bugs): which part of the process let each bug through and the one rule that would have stopped it. No arguments lists them; `query` (venue, component, topic) finds the relevant ones. Call it BEFORE designing or planning something similar to a past failure.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Venue, component or topic terms' } } },
+    run: (root, args) => lookup.lessonsLookup(root, args),
+  },
 ];
 
 function projectsFor(root) {
@@ -54,6 +66,14 @@ function projectsFor(root) {
     return detectProjects(root, { declared: flow.monorepo.projects, autoDetect: flow.monorepo.autoDetect });
   } catch {
     return [];
+  }
+}
+
+function referenceFor(root) {
+  try {
+    return loadFlowConfig(root).reference;
+  } catch {
+    return undefined;
   }
 }
 
@@ -74,7 +94,7 @@ function handle(message, root) {
       const tool = TOOLS.find((t) => t.name === params.name);
       if (!tool) return fail(-32602, `unknown tool ${params.name}`);
       try {
-        const text = tool.run(root, params.arguments || {}, { projects: projectsFor(root) });
+        const text = tool.run(root, params.arguments || {}, { projects: projectsFor(root), reference: referenceFor(root) });
         return reply({ content: [{ type: 'text', text }] });
       } catch (err) {
         return reply({ content: [{ type: 'text', text: `lookup failed: ${err.message}` }], isError: true });

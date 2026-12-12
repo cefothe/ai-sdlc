@@ -12,6 +12,7 @@
 const { readFileSync } = require('node:fs');
 const { parsePrd } = require('./prd-gate');
 const { makeMatcher, findSection: findDocSection, checkSections, markerTokens, structureReasons } = require('./doc-sections');
+const { parseProcessMiss, CLASSES } = require('./lessons-ledger');
 
 const REQUIRED_SECTIONS = [
   'Summary',
@@ -35,6 +36,7 @@ const SECTION_ALIASES = {
 
 const SEVERITIES = ['critical', 'major', 'minor', 'trivial'];
 const MIN_SECTION_CHARS = 20;
+const MIN_LESSON_CHARS = 20;
 const THIN_SECTION_CHARS = 60;
 // A runnable command: inline code or a fenced block.
 const COMMAND_RE = /`[^`\n]{3,}`|```[\s\S]+?```/;
@@ -63,6 +65,22 @@ function evaluateBug(markdown, { path = '<bug>' } = {}) {
   }
   if (!SEVERITIES.includes(severity)) {
     substanceIssues.push({ code: 'severity-invalid', section: null, message: `frontmatter severity "${severity || 'unset'}" must be one of ${SEVERITIES.join('/')}` });
+  }
+
+  // New reports only: `bugStyle: v2` (scaffolded by the template) asks which part of the process let
+  // the bug through and the one rule that would have stopped it — the lessons ledger's input.
+  if (String(frontmatter.bugStyle || '').toLowerCase() === 'v2') {
+    const miss = parseProcessMiss(markdown);
+    const sec = 'Process miss';
+    if (!miss) {
+      substanceIssues.push({ code: 'process-miss-missing', section: sec, message: 'bug has no "Process miss" section with a Lesson: line — say which part of the process let it through (Class), why, and the one rule that would have stopped it' });
+    } else {
+      if (!CLASSES.includes(miss.class)) substanceIssues.push({ code: 'process-miss-bad-class', section: sec, message: `Process miss Class "${miss.class || 'unset'}" must be one of ${CLASSES.join(' / ')}` });
+      if (miss.why.length < MIN_LESSON_CHARS) substanceIssues.push({ code: 'process-miss-no-why', section: sec, message: `Process miss has no "Why the process missed it:" (>= ${MIN_LESSON_CHARS} chars) — name the stage (research, design, plan, test, review) and what it did not check` });
+      if (miss.lesson.length < MIN_LESSON_CHARS) substanceIssues.push({ code: 'process-miss-lesson-short', section: sec, message: `Lesson is too short (< ${MIN_LESSON_CHARS} chars) — state one rule a future design or plan can apply` });
+    }
+  } else {
+    advisory.push({ code: 'bug-style-legacy', message: 'bug does not set bugStyle: v2 — it feeds no lesson into the lessons ledger' });
   }
 
   const cause = findSection(sections, 'Suspected cause');

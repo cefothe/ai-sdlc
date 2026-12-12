@@ -36,6 +36,27 @@ Feature is `$1` (its PRD is `docs/prd/$1.md`).
    `<subproject>/docs/architecture/overview.md`. If the PRD isn't approved, stop — design follows
    an approved PRD, not a draft.
 
+1a. **Research the precedent BEFORE proposing — how is this already solved?** Do this
+   before any architect proposes a way; the NautilusTrader comparison that found five
+   order-path bugs ran 15 days *after* the order-execution design shipped. Two searches:
+   - **By others** (>= 2): use `firecrawl` / `deep-research` / WebSearch for libraries,
+     platforms, vendor reference clients, papers and post-mortems that solve the same
+     problem; read their docs, not only their READMEs. Record what you would **take** and
+     what you would **reject, and why**.
+   - **By us** (>= 1): find the sibling implementation already in this repo — another venue,
+     service or feature doing the same job — with `cxpak_graph` / `architecture_lookup` /
+     `reference_lookup` and by reading the code. Its limits, error mapping, identifiers and
+     status handling are the default; the design says where and why it departs. If a sibling
+     handles a case correctly (e.g. one venue right, another wrong), say so.
+   Also call `lessons_lookup` with the feature's venues, components and topics: rules past bugs
+   taught (a confirmed bug's Process miss lesson) are constraints, not suggestions.
+   Pass both lists to every architect as ground truth and write them into the design's **Prior
+   art** table (`designStyle: v2`, enforced: >= 2 external, >= 1 internal with a path that
+   exists, each row with what we take and reject; or a `No … precedent: searched …` line;
+   `priorArt: none` only when the change introduces no new approach). Ask the operator the
+   precedent question in the design interview (step 3d) — they often know a solution you
+   cannot find.
+
 1b. **Ground the external contracts BEFORE proposing (integration features).** If the
    feature integrates any external API, protocol, or third-party service (venue APIs,
    payment rails, FIX, webhooks, an SDK — anything whose shape you do not own),
@@ -46,6 +67,17 @@ Feature is `$1` (its PRD is `docs/prd/$1.md`).
    - sample real responses (list + detail) for the resources being mirrored;
    - the auth model, and the **real** rate limits + pagination (from headers/docs);
    - any fee/pricing formula, with its source.
+   **Read what the repo already proved first:** call `reference_lookup` (ai-sdlc-context)
+   with the venue/vendor and feature terms — it returns the repo's recorded probes,
+   spikes, validation reports and field-mapping guides (`docs/spikes`, `docs/guides`,
+   `docs/validation`). Those are ground truth; a design that contradicts one must say so
+   and re-probe. Then **probe the live endpoint yourself** for every call the design
+   makes (headers included: rate-limit and cost headers, pagination, null/absent
+   fields, error bodies) and record each call as a row of the design's **External
+   contracts** table (`designStyle: v2` — enforced by `design-gate`: auth, rate limit /
+   cost, pagination, nullable fields, errors, and a Verified cell with date + evidence).
+   A row you could not probe is a spike link, not a guess.
+
    Also gather the **sizing inputs** the architecture will rest on — market/record
    counts, read/write rates, latency targets, data volume — from real telemetry or
    the operator, not a guess. Pass everything collected to the panel as ground truth.
@@ -187,6 +219,20 @@ Feature is `$1` (its PRD is `docs/prd/$1.md`).
    future-datastore ADR. Use `AskUserQuestion` for the calls that change an ADR's content
    or confidence. **Do not batch-write ADRs the operator has not seen.** Proceed to
    Phase 3 only after the operator signs off on the decision set.
+
+   **3d. Interview the operator — the answers go in the design.** Before sign-off, ask
+   with `AskUserQuestion` (one question per call, never answered by an agent) and record
+   each answer, the person's name and the date in the design's **Design interview** table
+   (`design-gate` enforces it for `designStyle: v2`):
+   1. Why are we building this, and what does the business get from it? (If the PRD's
+      Problem already says it, read it back and ask the operator to confirm or correct.)
+   2. Which alternatives did we consider, and why did each lose?
+   3. What does a wrong or failed outcome cost — money, trust, an incident?
+   4. What have we or others already built that solves this, and what did we learn from it?
+      Read back the Prior art table and ask what is missing.
+   5. *(integrations)* Which behaviour of the outside systems are we assuming, and has the
+      operator seen it work? Read back every External contracts row marked provisional.
+   Follow up on any answer that contradicts a grounded fact or the PRD before recording.
 
 4. **Phase 3 — Allocate DEC ids + record serially (only after the 3c sign-off).** Only
    now that the decisions are agreed **and the operator has signed off on the list**,

@@ -10,7 +10,7 @@ describe('ai-sdlc context MCP server', () => {
       .toEqual({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'ai-sdlc-context', version: '1.0.0' } });
     expect(srv.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }, ROOT)).toBeNull();
     const names = srv.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, ROOT).result.tools.map((t) => t.name);
-    expect(names).toEqual(['architecture_lookup', 'architecture_contracts', 'product_lookup', 'spec_lookup', 'decision_lookup']);
+    expect(names).toEqual(['architecture_lookup', 'architecture_contracts', 'product_lookup', 'spec_lookup', 'decision_lookup', 'reference_lookup', 'lessons_lookup']);
   });
 
   test('tools/call returns text content; unknown tools and methods are errors', () => {
