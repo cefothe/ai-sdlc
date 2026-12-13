@@ -20,7 +20,7 @@ const yaml = require('js-yaml');
 
 const DEFAULT_DIRS = ['docs', join('.ai-sdlc', '_decisions')];
 const DEFAULT_DB = join('.ai-sdlc', 'index', 'docs.sqlite');
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
 const MAX_FILE_BYTES = 1500000;
 const MAX_DEPTH = 6;
 const MAX_SECTION_CHARS = 1800;
@@ -162,7 +162,7 @@ function openDb(root, dbPath) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE IF NOT EXISTS docs (path TEXT PRIMARY KEY, kind TEXT, title TEXT, status TEXT, superseded_by TEXT, hash TEXT, mtime INTEGER);
+    CREATE TABLE IF NOT EXISTS docs (path TEXT PRIMARY KEY, kind TEXT, title TEXT, status TEXT, superseded_by TEXT, hash TEXT, mtime INTEGER, size INTEGER);
     CREATE TABLE IF NOT EXISTS sections (id INTEGER PRIMARY KEY, doc_path TEXT NOT NULL, idx INTEGER, heading TEXT, text TEXT, hash TEXT);
     CREATE INDEX IF NOT EXISTS sections_doc ON sections(doc_path);
     CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(title, heading, body, ids, tokenize = 'porter unicode61');
@@ -211,13 +211,14 @@ function updateIndex(root, { dbPath, dirs = DEFAULT_DIRS } = {}) {
   const db = openDb(root, dbPath);
   const stats = { docs: 0, sections: 0, added: 0, updated: 0, removed: 0, unchanged: 0, skipped: 0 };
   try {
-    const known = new Map(db.prepare('SELECT path, hash FROM docs').all().map((r) => [r.path, r.hash]));
+    const known = new Map(db.prepare('SELECT path, hash, mtime, size FROM docs').all().map((r) => [r.path, r]));
     const seen = new Set();
     const delSections = db.prepare('SELECT id FROM sections WHERE doc_path = ?');
     const delFts = db.prepare('DELETE FROM fts WHERE rowid = ?');
     const delRows = db.prepare('DELETE FROM sections WHERE doc_path = ?');
     const delDoc = db.prepare('DELETE FROM docs WHERE path = ?');
-    const insDoc = db.prepare('INSERT OR REPLACE INTO docs(path, kind, title, status, superseded_by, hash, mtime) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const insDoc = db.prepare('INSERT OR REPLACE INTO docs(path, kind, title, status, superseded_by, hash, mtime, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const insTouch = db.prepare('UPDATE docs SET mtime = ?, size = ? WHERE path = ?');
     const insSec = db.prepare('INSERT INTO sections(doc_path, idx, heading, text, hash) VALUES (?, ?, ?, ?, ?)');
     const insFts = db.prepare('INSERT INTO fts(rowid, title, heading, body, ids) VALUES (?, ?, ?, ?, ?)');
     const drop = (path) => {
@@ -231,11 +232,19 @@ function updateIndex(root, { dbPath, dirs = DEFAULT_DIRS } = {}) {
       for (const path of listDocFiles(root, dirs)) {
         seen.add(path);
         const full = resolve(root, path);
-        const size = statSync(full).size;
-        if (size > MAX_FILE_BYTES) { stats.skipped++; continue; }
+        const st = statSync(full);
+        if (st.size > MAX_FILE_BYTES) { stats.skipped++; continue; }
+        const prev = known.get(path);
+        const mtime = Math.floor(st.mtimeMs);
+        // A file whose size and modification time are unchanged is not even read: a refresh is a stat pass.
+        if (prev && prev.mtime === mtime && prev.size === st.size) { stats.unchanged++; continue; }
         const text = readFileSync(full, 'utf8');
         const hash = sha1(text);
-        if (known.get(path) === hash) { stats.unchanged++; continue; }
+        if (prev && prev.hash === hash) {
+          insTouch.run(mtime, st.size, path);
+          stats.unchanged++;
+          continue;
+        }
         const fallback = path.replace(/^.*\//, '').replace(/\.(md|ya?ml)$/i, '');
         let chunked;
         try {
@@ -244,8 +253,8 @@ function updateIndex(root, { dbPath, dirs = DEFAULT_DIRS } = {}) {
           stats.skipped++;
           continue;
         }
-        if (known.has(path)) { drop(path); stats.updated++; } else stats.added++;
-        insDoc.run(path, kindOf(path), chunked.title, chunked.status, chunked.supersededBy, hash, Math.floor(statSync(full).mtimeMs));
+        if (prev) { drop(path); stats.updated++; } else stats.added++;
+        insDoc.run(path, kindOf(path), chunked.title, chunked.status, chunked.supersededBy, hash, mtime, st.size);
         chunked.sections.forEach((s, i) => {
           const r = insSec.run(path, i, s.heading, s.text, sectionHash(chunked.title, s.heading, s.text));
           insFts.run(Number(r.lastInsertRowid), chunked.title, s.heading, s.text, identifiersOf(`${chunked.title} ${s.heading} ${s.text}`).join(' '));

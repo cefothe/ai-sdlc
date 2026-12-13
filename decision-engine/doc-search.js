@@ -3,8 +3,9 @@
 // picks the best ranking available:
 //
 //   index    .ai-sdlc/index/docs.sqlite (local cache, gitignored) is brought up to date
-//            by content hash before a search, at most every REFRESH_MS — an unchanged
-//            repo costs a hash pass (~0.1 s at 1,100 docs)
+//            before every search: files whose size and mtime are unchanged are skipped,
+//            changed ones are re-chunked by content hash — so a doc a design or ticket
+//            just wrote is searchable at once, with no reindex step
 //   vectors  .ai-sdlc/index/vectors/<model>.jsonl (committed) + the local embedder
 //            -> hybrid ranking; either missing -> keyword ranking, never an error
 //   mode     flow.yaml search.mode: auto (default) | keyword | hybrid
@@ -15,7 +16,8 @@ const { existsSync } = require('node:fs');
 const { searchDocs, searchHybrid, updateIndex, readDoc, subQueriesOf } = require('./doc-index');
 const { readVectors, vectorsPath, MODEL } = require('./doc-vectors');
 
-const REFRESH_MS = 30000;
+// A refresh is a stat pass over the doc files (~10 ms per 1,000), so it runs before every search.
+const REFRESH_MS = 0;
 const MAX_LIMIT = 10;
 const services = new Map();
 

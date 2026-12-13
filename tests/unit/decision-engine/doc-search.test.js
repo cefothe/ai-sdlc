@@ -57,8 +57,8 @@ describe('docsSearch / docsRead', () => {
     expect(docsRead(root, { path: 'docs/spikes/kalshi-candle-cost.md', heading: 'Result' }, cfg())).toMatch(/x-ratelimit-cost 50/);
   });
 
-  test('new docs appear after the refresh window and an edit is searchable', async () => {
-    const svc = createDocSearch(root, { mode: 'keyword', refreshMs: 0 });
+  test('a doc written between two searches is found by the second, with no reindex step', async () => {
+    const svc = createDocSearch(root, { mode: 'keyword' });
     await svc.search('Kalshi');
     write('docs/guides/new-guide.md', '# New guide\n\n## Quokka\nThe quokka_widget_protocol describes how widgets are paced across venues each morning.\n');
     expect((await svc.search('quokka_widget_protocol'))[0].path).toBe('docs/guides/new-guide.md');

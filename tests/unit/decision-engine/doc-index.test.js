@@ -124,6 +124,22 @@ describe('updateIndex', () => {
     expect(updateIndex(root, { dbPath: db })).toMatchObject({ added: 0, updated: 0, removed: 0, unchanged: 4 });
   });
 
+  test('an unchanged file is skipped on size and mtime alone; touching it without a content change re-reads but does not re-chunk', () => {
+    updateIndex(root, { dbPath: db });
+    const f = path.join(root, 'docs/guides/polymarket-time.md');
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(f, later, later);
+    expect(updateIndex(root, { dbPath: db })).toMatchObject({ added: 0, updated: 0, removed: 0, unchanged: 4 });
+    expect(updateIndex(root, { dbPath: db })).toMatchObject({ unchanged: 4 });
+  });
+
+  test('a doc written after the last pass is searchable on the very next call', () => {
+    updateIndex(root, { dbPath: db });
+    write('docs/design/fresh.md', '# Fresh design\n\n## Context\nThe zephyr_ledger_gateway reconciles balances for every portfolio overnight.\n');
+    updateIndex(root, { dbPath: db });
+    expect(searchDocs(root, 'zephyr_ledger_gateway reconciles balances', { dbPath: db })[0].path).toBe('docs/design/fresh.md');
+  });
+
   test('an edited file is re-indexed, a deleted one removed, and search follows', () => {
     updateIndex(root, { dbPath: db });
     write('docs/guides/polymarket-time.md', POLY_GUIDE.replace('closedTime', 'resolvedTimestamp'));

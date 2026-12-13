@@ -17,6 +17,13 @@ saying "throttle by cost" finds a spike saying "x-ratelimit-cost 50").
 | Section vectors (int8, one line each, keyed by content hash) | `.ai-sdlc/index/vectors/<model>.jsonl` | **Yes** — sorted, diffable, merge-friendly |
 | Embedding runtime + model (local, ~0.5 GB) | `~/.cache/ai-sdlc/embedder` (or `AI_SDLC_EMBEDDER_DIR`) | No — installed once per machine |
 
+## When to run it
+**Never by hand for keyword search.** The index refreshes itself before every `docs_search`, `docs_read` and spec build:
+unchanged files are skipped on size and modification time (a stat pass, ~20 ms at 1,100 docs), changed ones are
+re-chunked, so a design, ADR or ticket just written is searchable on the next call. No step in `new`, `design`,
+`execute` or `bug` needs to reindex. Only the optional vectors (hybrid mode) need an explicit `embed`, committed
+with the docs change.
+
 ## Steps
 1. **Once per machine** (skip for keyword-only): `node "${CLAUDE_PLUGIN_ROOT}/decision-engine/doc-embed.js" install`.
 2. **Refresh** (any time, incremental by content hash; seconds): `node "${CLAUDE_PLUGIN_ROOT}/decision-engine/doc-index.js" update`.
