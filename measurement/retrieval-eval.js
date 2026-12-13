@@ -9,12 +9,15 @@
 //           designs context             -> spikes/guides/validation/ADRs they cite
 //   systems baseline  what ships today: reference-docs name/topic matching
 //           fts       doc-index: section-level BM25 + identifier weighting
+//           vector    local embeddings only (with --embeddings)
+//           hybrid    keyword + vector fused by reciprocal rank (with --embeddings)
 //   metrics hit@5 (any expected doc in the top 5), recall@5 (capped at the expected
 //           size), precision@3, MRR@10
 //   scopes  md   markdown docs only (fair to the baseline, which cannot return ADRs)
 //           all  markdown docs and ADRs
 //
 //   node measurement/retrieval-eval.js <repo-root> [--db <file>] [--json <file>] [--max-cases N]
+//                                      [--embeddings [--vectors <file>]]
 //
 // Read-only on the repo: the index is written to a temp file, never into the repo.
 
@@ -22,7 +25,7 @@ const { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSyn
 const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const yaml = require('js-yaml');
-const { updateIndex, searchDocs, parseFrontmatter } = require('../decision-engine/doc-index');
+const { updateIndex, searchDocs, searchHybrid, embedIndex, parseFrontmatter } = require('../decision-engine/doc-index');
 const { indexReferenceDocs, selectReferenceDocs } = require('../decision-engine/reference-docs');
 
 const DOC_PATH_RE = /\bdocs\/[\w./-]+?\.md\b/g;
@@ -117,12 +120,20 @@ function loadCases(root) {
 
 // ----------------------------------------------------------------- systems
 
-function makeSystems(root, dbPath) {
+// Each system: async (query, scope) -> ranked doc paths. `embedder`/`vectorsFile` add the vector systems.
+function makeSystems(root, dbPath, { embedder, vectorsFile } = {}) {
   const refIndex = indexReferenceDocs(root, { dirs: ['docs'] });
-  return {
-    baseline: (query) => selectReferenceDocs(refIndex, query, { maxDocs: K_MRR }).map((d) => d.path),
-    fts: (query, scope) => searchDocs(root, query, { dbPath, limit: K_MRR, excludeKinds: scope === 'md' ? ['adr'] : undefined }).map((d) => d.path),
+  const exclude = (scope) => (scope === 'md' ? ['adr'] : undefined);
+  const systems = {
+    baseline: async (query) => selectReferenceDocs(refIndex, query, { maxDocs: K_MRR }).map((d) => d.path),
+    fts: async (query, scope) => searchDocs(root, query, { dbPath, limit: K_MRR, excludeKinds: exclude(scope) }).map((d) => d.path),
   };
+  if (embedder) {
+    const hybrid = (mode) => async (query, scope) => (await searchHybrid(root, query, { dbPath, vectorsFile, embedder, limit: K_MRR, excludeKinds: exclude(scope), mode })).map((d) => d.path);
+    systems.vector = hybrid('vector');
+    systems.hybrid = hybrid('hybrid');
+  }
+  return systems;
 }
 
 // ----------------------------------------------------------------- metrics
@@ -142,11 +153,11 @@ function score(ranked, expected) {
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-function run(root, { dbPath, maxCases } = {}) {
+async function run(root, { dbPath, maxCases, embedder, vectorsFile } = {}) {
   const cases = loadCases(root).slice(0, maxCases || Infinity);
-  const systems = makeSystems(root, dbPath);
+  const systems = makeSystems(root, dbPath, { embedder, vectorsFile });
   const results = [];
-  const latency = { fts: [] };
+  const latency = Object.fromEntries(Object.keys(systems).map((k) => [k, []]));
   for (const scope of ['md', 'all']) {
     const scoped = cases
       .map((c) => ({ ...c, expected: new Set([...c.expected].filter((p) => scope === 'all' || p.endsWith('.md'))) }))
@@ -155,8 +166,8 @@ function run(root, { dbPath, maxCases } = {}) {
       const perType = {};
       for (const c of scoped) {
         const t0 = process.hrtime.bigint();
-        let ranked = fn(c.query, scope);
-        if (name === 'fts') latency.fts.push(Number(process.hrtime.bigint() - t0) / 1e6);
+        let ranked = await fn(c.query, scope);
+        latency[name].push(Number(process.hrtime.bigint() - t0) / 1e6);
         if (scope === 'md') ranked = ranked.filter((p) => p.endsWith('.md'));
         ranked = ranked.slice(0, K_MRR);
         (perType[c.type] = perType[c.type] || []).push(score(ranked, c.expected));
@@ -167,17 +178,21 @@ function run(root, { dbPath, maxCases } = {}) {
       }
     }
   }
-  const sorted = [...latency.fts].sort((a, b) => a - b);
-  return { cases: cases.length, results, latencyMs: { mean: mean(sorted), p95: sorted[Math.floor(sorted.length * 0.95)] || 0 } };
+  const latencyMs = Object.fromEntries(Object.entries(latency).map(([k, xs]) => {
+    const sorted = [...xs].sort((a, b) => a - b);
+    return [k, { mean: mean(sorted), p95: sorted[Math.floor(sorted.length * 0.95)] || 0 }];
+  }));
+  return { cases: cases.length, systems: Object.keys(systems), results, latencyMs };
 }
 
-function format({ cases, results, latencyMs }) {
+function format({ cases, systems = ['baseline', 'fts'], results, latencyMs }) {
   const pct = (x) => `${(x * 100).toFixed(0)}%`.padStart(5);
-  const lines = [`cases: ${cases}   fts query latency: mean ${latencyMs.mean.toFixed(1)} ms, p95 ${latencyMs.p95.toFixed(1)} ms`];
+  const lat = Object.entries(latencyMs).filter(([k]) => k !== 'baseline').map(([k, v]) => `${k} ${v.mean.toFixed(0)} ms (p95 ${v.p95.toFixed(0)})`).join(', ');
+  const lines = [`cases: ${cases}   query latency: ${lat}`];
   for (const scope of ['md', 'all']) {
     lines.push('', `scope: ${scope}${scope === 'md' ? ' (markdown only)' : ' (markdown + ADRs)'}`, 'type    system     n    hit@5  recall@5  prec@3   MRR');
     for (const type of ['all', 'task', 'bug', 'design']) {
-      for (const system of ['baseline', 'fts']) {
+      for (const system of systems) {
         const r = results.find((x) => x.scope === scope && x.type === type && x.system === system);
         if (r) lines.push(`${type.padEnd(7)} ${system.padEnd(9)} ${String(r.n).padStart(4)}  ${pct(r.hit5)}  ${pct(r.recall5)}    ${pct(r.precision3)}  ${r.mrr.toFixed(2)}`);
       }
@@ -189,21 +204,34 @@ function format({ cases, results, latencyMs }) {
 module.exports = { loadCases, stripCitations, score, run, format };
 
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  const flag = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
-  const root = resolve(args.find((a) => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--db' && args[args.indexOf(a) - 1] !== '--json' && args[args.indexOf(a) - 1] !== '--max-cases') || process.cwd());
-  const ownDir = flag('db') ? null : mkdtempSync(join(tmpdir(), 'retrieval-eval-'));
-  const dbPath = flag('db') || join(ownDir, 'docs.sqlite');
-  try {
-    const stats = updateIndex(root, { dbPath });
-    console.log(`indexed ${stats.docs} docs, ${stats.sections} sections in ${stats.ms} ms`);
-    const out = run(root, { dbPath, maxCases: Number(flag('max-cases')) || undefined });
-    console.log(format(out));
-    if (flag('json')) writeFileSync(flag('json'), JSON.stringify(out, null, 2));
-  } catch (err) {
-    console.error(`retrieval-eval failed: ${err.message}`);
-    process.exitCode = 1;
-  } finally {
-    if (ownDir) rmSync(ownDir, { recursive: true, force: true });
-  }
+  (async () => {
+    const args = process.argv.slice(2);
+    const flag = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+    const valueFlags = new Set(['--db', '--json', '--max-cases', '--vectors']);
+    const root = resolve(args.find((a, i) => !a.startsWith('--') && !valueFlags.has(args[i - 1])) || process.cwd());
+    const ownDir = flag('db') ? null : mkdtempSync(join(tmpdir(), 'retrieval-eval-'));
+    const dbPath = flag('db') || join(ownDir, 'docs.sqlite');
+    let embedder;
+    try {
+      const stats = updateIndex(root, { dbPath });
+      console.log(`indexed ${stats.docs} docs, ${stats.sections} sections in ${stats.ms} ms`);
+      let vectorsFile;
+      if (args.includes('--embeddings')) {
+        const { createEmbedder, embedderDir } = require('../decision-engine/doc-embed');
+        embedder = await createEmbedder();
+        vectorsFile = flag('vectors') || join(embedderDir(), 'eval-vectors', `${root.replace(/^.*[\\/]/, '')}.jsonl`);
+        const e = await embedIndex(root, { dbPath, vectorsFile, embedder, onProgress: ({ done, of }) => { if (done % 2000 === 0 || done === of) console.log(`  embedded ${done}/${of}`); } });
+        console.log(`vectors: ${e.embedded} embedded, ${e.reused} reused in ${(e.ms / 1000).toFixed(0)} s (${vectorsFile})`);
+      }
+      const out = await run(root, { dbPath, maxCases: Number(flag('max-cases')) || undefined, embedder, vectorsFile });
+      console.log(format(out));
+      if (flag('json')) writeFileSync(flag('json'), JSON.stringify(out, null, 2));
+    } catch (err) {
+      console.error(`retrieval-eval failed: ${err.message}`);
+      process.exitCode = 1;
+    } finally {
+      if (embedder) await embedder.close();
+      if (ownDir) rmSync(ownDir, { recursive: true, force: true });
+    }
+  })();
 }

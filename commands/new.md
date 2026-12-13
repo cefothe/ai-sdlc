@@ -36,6 +36,11 @@ admitted for dispatch until its design doc is approved.
    `AskUserQuestion` — but only **product** questions (who/why/what-success-looks-like),
    never technical ones.
 
+1a. **Search what the repo already knows.** Call `docs_search` (ai-sdlc-context) with the
+   idea in your own words: existing PRDs, designs, ADRs and bug reports that touch it. A feature
+   that overlaps shipped work is a change to it, not a new PRD; a past bug on the same ground is
+   a constraint. Pass the hits to the discovery panel.
+
 1b. **Load the product context.** The panel agents are generic; the product
    knowledge lives in `docs/product/context.md` (vision, personas, current
    capabilities, glossary, metric baselines, regulatory constraints, standing

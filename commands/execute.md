@@ -110,6 +110,13 @@ A ticket should finish **as fast as possible with enough confidence** — not wa
    `ceremony.maxReviewers` caps the review team (0 = full team) and `draftPr: true`
    (slow) opens the PR as a draft.
 
+4-pre. **Search before planning (MCP step `docs_search`).** The spec block already ends with a
+   RELATED KNOWLEDGE list (sections of the repo's docs that match the task, found by search).
+   Before planning, run `docs_search` once per acceptance criterion and once per external call and
+   `docs_read` what applies: the sibling implementation to follow, the probe that settled a
+   figure, the bug that taught a rule. The plan names what it used (a path, a DEC id) and says
+   where it departs. A hit marked SUPERSEDED is history.
+
 4. **Plan (MANDATORY when a `plan` provider is set).** Read
    `.ai-sdlc/capabilities.yaml`. If `spec.stages.plan.provider` is present, you
    **must** invoke that provider now — e.g. run the `/code-plan` skill — and carry

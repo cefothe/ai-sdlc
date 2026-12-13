@@ -221,6 +221,26 @@ operator's reasons must be in the design, in their words. Enforced for `designSt
 
 `design.md` step 1b now starts from `reference_lookup`, then probes every call live and fills the table.
 
+## Documentation search (docs_search, vectors, RELATED KNOWLEDGE)
+
+One section-level index of the repo's docs replaces per-module matchers. Measured on premia_v3
+(1,103 docs, 13,452 sections, 338 cases harvested from what tasks/bugs/designs cite, citations stripped
+from the query): keyword search finds a cited doc in the top 5 for 82% of cases vs 40% for the 2.9.0 name
+matching (`measurement/retrieval-eval.js`). **Vectors did not earn their place there:** hybrid (keyword + local
+bge-small embeddings, reciprocal-rank fusion) scored hit@5 82-85% vs keyword 82-83%, MRR 0.60-0.62 vs 0.59-0.60, was
+worse on markdown-only design queries (15% vs 30%, n=27) and re-weighting the fusion (2:1, 3:1) did not change that;
+embedding 13k sections took 7 min and queries cost ~170 ms vs ~50 ms. So keyword is the default and hybrid is opt-in.
+The ground truth is citations, which favour lexical overlap, so paraphrase gains are unmeasured.
+
+| Piece | Where |
+|---|---|
+| Index: markdown + ADR yaml chunked by heading; SQLite FTS5 BM25 over title/heading/body/identifiers (`closed_time`, `x-ratelimit-cost`, `/candlesticks`, DEC ids weighted highest); superseded docs demoted; incremental by content hash; cache `.ai-sdlc/index/docs.sqlite` (self-gitignoring) | `decision-engine/doc-index.js` |
+| Vectors: pinned local model (bge-small-en-v1.5 q8, int8), one JSONL line per section keyed by content hash, committed under `.ai-sdlc/index/vectors/`; hybrid ranking = keyword + vector fused by reciprocal rank; keyword fallback when vectors/runtime are missing | `doc-vectors.js`, `doc-embed.js`, `doc-index.js` (`embedIndex`, `searchHybrid`) |
+| Runtime: refreshes the index, picks keyword/hybrid, loads the model once; `search.mode` in flow.yaml (default **keyword**) | `decision-engine/doc-search.js` |
+| MCP step: `docs_search {query, kinds?, limit?}` and `docs_read {path, heading?}`; async tools answer with a promise | `mcp/context-server.js` |
+| Push: RELATED KNOWLEDGE block (top sections not already in the spec) appended by `makeSpecFetcher` when `search.push` | `adapters/claude-code-spawner.js`, `doc-search.js` |
+| Flow steps: `new.md` 1a, `design.md` 1a-0, `execute.md` 4-pre, `bug.md` 2b; maintenance `commands/index.md` | `commands/` |
+
 ## Context on demand, conformance, monorepo
 
 - **Pull context (MCP):** `mcp/context-server.js` (dependency-free stdio MCP, registered as

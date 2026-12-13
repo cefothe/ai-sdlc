@@ -13,14 +13,14 @@
 // best sections, superseded docs demoted.
 
 const { createHash } = require('node:crypto');
-const { existsSync, mkdirSync, readFileSync, readdirSync, statSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } = require('node:fs');
 const { dirname, join, relative, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const yaml = require('js-yaml');
 
 const DEFAULT_DIRS = ['docs', join('.ai-sdlc', '_decisions')];
 const DEFAULT_DB = join('.ai-sdlc', 'index', 'docs.sqlite');
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 const MAX_FILE_BYTES = 1500000;
 const MAX_DEPTH = 6;
 const MAX_SECTION_CHARS = 1800;
@@ -33,6 +33,10 @@ const SUPERSEDED_FACTOR = 0.4;
 const BM25_WEIGHTS = [2.0, 3.0, 1.0, 5.0];
 
 const sha1 = (s) => createHash('sha1').update(s).digest('hex');
+// A section's identity for vectors: its content, not its path, so a moved doc keeps its vectors.
+const sectionHash = (title, heading, text) => sha1(`${title}\n${heading}\n${text}`);
+// What gets embedded for a section.
+const embedText = (title, heading, text) => `${title}\n${heading}\n${text}`.slice(0, 2400);
 
 function termsOf(text) {
   const { terms } = require('./decisions');
@@ -150,6 +154,11 @@ function dbFile(root, dbPath) {
 function openDb(root, dbPath) {
   const file = dbFile(root, dbPath);
   mkdirSync(dirname(file), { recursive: true });
+  // The sqlite file is a rebuildable cache; the committed artifact is vectors/*.jsonl beside it.
+  if (!dbPath) {
+    const ignore = join(dirname(file), '.gitignore');
+    if (!existsSync(ignore)) writeFileSync(ignore, '# rebuildable cache — the vectors/ directory is committed\ndocs.sqlite*\n');
+  }
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -238,7 +247,7 @@ function updateIndex(root, { dbPath, dirs = DEFAULT_DIRS } = {}) {
         if (known.has(path)) { drop(path); stats.updated++; } else stats.added++;
         insDoc.run(path, kindOf(path), chunked.title, chunked.status, chunked.supersededBy, hash, Math.floor(statSync(full).mtimeMs));
         chunked.sections.forEach((s, i) => {
-          const r = insSec.run(path, i, s.heading, s.text, sha1(`${path}\n${s.heading}\n${s.text}`));
+          const r = insSec.run(path, i, s.heading, s.text, sectionHash(chunked.title, s.heading, s.text));
           insFts.run(Number(r.lastInsertRowid), chunked.title, s.heading, s.text, identifiersOf(`${chunked.title} ${s.heading} ${s.text}`).join(' '));
         });
       }
@@ -272,38 +281,139 @@ const snippetOf = (text) => {
   return t.length > 240 ? `${t.slice(0, 240)}…` : t;
 };
 
-// Documents best matching the query text, best first:
-// [{ path, kind, title, heading, score, snippet, status, superseded }].
-function searchDocs(root, query, { dbPath, limit = 5, kinds, excludeKinds } = {}) {
+const DEMOTED = (r) => DEMOTED_STATUS_RE.test(r.status) || !!r.superseded_by;
+
+// Roll section scores up to documents: best section + 0.3 x the second best, superseded docs demoted.
+// rows: [{ doc_path, heading, text, kind, title, status, superseded_by, score }] in any order.
+function rollUp(rows, { limit, kinds, excludeKinds }) {
+  const byDoc = new Map();
+  for (const r of rows) {
+    if ((kinds && !kinds.includes(r.kind)) || (excludeKinds && excludeKinds.includes(r.kind))) continue;
+    const e = byDoc.get(r.doc_path) || { path: r.doc_path, kind: r.kind, title: r.title, status: r.status, superseded: DEMOTED(r), rows: [] };
+    e.rows.push(r);
+    byDoc.set(r.doc_path, e);
+  }
+  return [...byDoc.values()]
+    .map((e) => {
+      const sorted = e.rows.sort((a, b) => b.score - a.score);
+      const raw = sorted[0].score + 0.3 * (sorted[1] ? sorted[1].score : 0);
+      return { path: e.path, kind: e.kind, title: e.title, heading: sorted[0].heading, snippet: snippetOf(sorted[0].text), status: e.status, superseded: e.superseded, score: +(e.superseded ? raw * SUPERSEDED_FACTOR : raw).toFixed(3) };
+    })
+    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+    .slice(0, limit);
+}
+
+const SECTION_COLUMNS = 's.id, s.doc_path, s.heading, s.text, s.hash, d.kind, d.title, d.status, d.superseded_by';
+
+// Keyword (BM25) section hits for the query, best first, each with `score`.
+function keywordSections(db, query, pool) {
   const match = ftsQuery(query);
   if (!match) return [];
+  return db.prepare(`
+    SELECT ${SECTION_COLUMNS}, -bm25(fts, ${BM25_WEIGHTS.join(', ')}) AS score
+    FROM fts JOIN sections s ON s.id = fts.rowid JOIN docs d ON d.path = s.doc_path
+    WHERE fts MATCH ? ORDER BY score DESC LIMIT ?
+  `).all(match, pool);
+}
+
+// Documents best matching the query text, best first (keyword ranking):
+// [{ path, kind, title, heading, score, snippet, status, superseded }].
+function searchDocs(root, query, { dbPath, limit = 5, kinds, excludeKinds } = {}) {
   const file = dbFile(root, dbPath);
-  if (!existsSync(file)) return [];
+  if (!ftsQuery(query) || !existsSync(file)) return [];
   const db = openDb(root, dbPath);
   try {
-    const rows = db.prepare(`
-      SELECT s.id, s.doc_path, s.heading, s.text, d.kind, d.title, d.status, d.superseded_by,
-             -bm25(fts, ${BM25_WEIGHTS.join(', ')}) AS score
-      FROM fts JOIN sections s ON s.id = fts.rowid JOIN docs d ON d.path = s.doc_path
-      WHERE fts MATCH ? ORDER BY score DESC LIMIT ?
-    `).all(match, SECTION_POOL * (excludeKinds || kinds ? 4 : 1));
-    const byDoc = new Map();
-    for (const r of rows) {
-      if ((kinds && !kinds.includes(r.kind)) || (excludeKinds && excludeKinds.includes(r.kind))) continue;
-      const demoted = DEMOTED_STATUS_RE.test(r.status) || !!r.superseded_by;
-      const entry = byDoc.get(r.doc_path) || { path: r.doc_path, kind: r.kind, title: r.title, status: r.status, superseded: demoted, scores: [], best: null };
-      entry.scores.push(r.score);
-      if (!entry.best) entry.best = r;
-      byDoc.set(r.doc_path, entry);
+    return rollUp(keywordSections(db, query, SECTION_POOL * (excludeKinds || kinds ? 4 : 1)), { limit, kinds, excludeKinds });
+  } finally {
+    db.close();
+  }
+}
+
+// ---------------------------------------------------------------- vectors
+
+// Embed every section that has no vector yet and write the vectors file (checkpointed so an
+// interrupted run keeps its work). `gc` drops vectors no section references any more.
+// embedder: { embedDocs(texts) -> Float32Array[] }. Returns { total, embedded, reused, dropped, ms }.
+async function embedIndex(root, { dbPath, vectorsFile, embedder, gc = false, onProgress, checkpoint = 1000 } = {}) {
+  const { readVectors, writeVectors, quantize, vectorsPath } = require('./doc-vectors');
+  const started = Date.now();
+  const file = vectorsFile || vectorsPath(root, embedder.model);
+  const { map } = readVectors(file, embedder.model);
+  const db = openDb(root, dbPath);
+  let rows;
+  try {
+    rows = db.prepare('SELECT s.hash, d.title, s.heading, s.text FROM sections s JOIN docs d ON d.path = s.doc_path').all();
+  } finally {
+    db.close();
+  }
+  const unique = new Map(rows.map((r) => [r.hash, r]));
+  const missing = [...unique.values()].filter((r) => !map.has(r.hash));
+  let done = 0;
+  for (let i = 0; i < missing.length; i += checkpoint) {
+    const batch = missing.slice(i, i + checkpoint);
+    const vecs = await embedder.embedDocs(batch.map((r) => embedText(r.title, r.heading, r.text)));
+    batch.forEach((r, j) => map.set(r.hash, quantize(vecs[j])));
+    done += batch.length;
+    writeVectors(file, map, embedder.model);
+    if (onProgress) onProgress({ done, of: missing.length });
+  }
+  let dropped = 0;
+  if (gc) {
+    for (const h of [...map.keys()]) if (!unique.has(h)) { map.delete(h); dropped++; }
+    writeVectors(file, map, embedder.model);
+  } else if (!missing.length && !existsSync(file)) {
+    writeVectors(file, map, embedder.model);
+  }
+  return { total: unique.size, embedded: missing.length, reused: unique.size - missing.length, dropped, ms: Date.now() - started };
+}
+
+const RRF_K = 60;
+const MAX_SUBQUERIES = 6;
+
+// The query text plus its lead (the title of a task or bug is its densest part), unless caller-supplied.
+function subQueriesOf(query, extra = []) {
+  const q = String(query || '').trim();
+  const list = [q.slice(0, 1200)];
+  if (q.length > 400) list.push(q.slice(0, 300));
+  return [...list, ...extra.map((e) => String(e).slice(0, 600))].filter(Boolean).slice(0, MAX_SUBQUERIES);
+}
+
+// Hybrid search: keyword and vector rankings of SECTIONS fused by reciprocal rank, then rolled up to documents.
+// Falls back to keyword ranking when there is no embedder or no compatible vectors.
+// embedder: { embedQueries(texts) -> Float32Array[], model }. Returns the same rows as searchDocs, plus `mode`.
+async function searchHybrid(root, query, { dbPath, vectorsFile, embedder, limit = 5, kinds, excludeKinds, subQueries = [], mode = 'hybrid', weights = {} } = {}) {
+  const file = dbFile(root, dbPath);
+  if (!existsSync(file)) return [];
+  const { readVectors, vectorsPath, quantize, cosine } = require('./doc-vectors');
+  const db = openDb(root, dbPath);
+  try {
+    const pool = SECTION_POOL * (excludeKinds || kinds ? 4 : 1);
+    const keyword = mode === 'vector' ? [] : keywordSections(db, query, pool);
+    const vectors = embedder ? readVectors(vectorsFile || vectorsPath(root, embedder.model), embedder.model).map : new Map();
+    if (!embedder || !vectors.size) return rollUp(mode === 'vector' ? keywordSections(db, query, pool) : keyword, { limit, kinds, excludeKinds }).map((r) => ({ ...r, mode: 'keyword' }));
+
+    const queries = (await embedder.embedQueries(subQueriesOf(query, subQueries))).map(quantize);
+    const all = db.prepare(`SELECT ${SECTION_COLUMNS} FROM sections s JOIN docs d ON d.path = s.doc_path`).all();
+    const scored = [];
+    for (const r of all) {
+      const v = vectors.get(r.hash);
+      if (!v) continue;
+      let best = -1;
+      for (const q of queries) best = Math.max(best, cosine(q, v));
+      scored.push({ r, sim: best });
     }
-    return [...byDoc.values()]
-      .map((e) => {
-        const [s1 = 0, s2 = 0] = e.scores;
-        const raw = s1 + 0.3 * s2;
-        return { path: e.path, kind: e.kind, title: e.title, heading: e.best.heading, snippet: snippetOf(e.best.text), status: e.status, superseded: e.superseded, score: +(e.superseded ? raw * SUPERSEDED_FACTOR : raw).toFixed(3) };
-      })
-      .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-      .slice(0, limit);
+    scored.sort((a, b) => b.sim - a.sim);
+    const fused = new Map();
+    const meta = new Map();
+    const wk = weights.keyword === undefined ? 1 : weights.keyword;
+    const wv = weights.vector === undefined ? 1 : weights.vector;
+    keyword.forEach((r, i) => { fused.set(r.id, wk / (RRF_K + i + 1)); meta.set(r.id, r); });
+    scored.slice(0, pool).forEach(({ r }, i) => {
+      fused.set(r.id, (fused.get(r.id) || 0) + wv / (RRF_K + i + 1));
+      if (!meta.has(r.id)) meta.set(r.id, r);
+    });
+    const rows = [...fused.entries()].map(([id, f]) => ({ ...meta.get(id), score: f * 1000 }));
+    return rollUp(rows, { limit, kinds, excludeKinds }).map((r) => ({ ...r, mode }));
   } finally {
     db.close();
   }
@@ -325,25 +435,47 @@ function readDoc(root, { path, heading, dbPath, maxChars = 16000 } = {}) {
   }
 }
 
-module.exports = { updateIndex, searchDocs, readDoc, listDocFiles, parseFrontmatter, chunkMarkdown, chunkDecision, identifiersOf, termsOf, ftsQuery, DEFAULT_DIRS, DEFAULT_DB };
+module.exports = { updateIndex, searchDocs, searchHybrid, embedIndex, subQueriesOf, sectionHash, embedText, readDoc, listDocFiles, parseFrontmatter, chunkMarkdown, chunkDecision, identifiersOf, termsOf, ftsQuery, DEFAULT_DIRS, DEFAULT_DB };
 
-// CLI: node decision-engine/doc-index.js update|search "<query>" [--db <file>] [--limit N]
+// CLI: node decision-engine/doc-index.js update | embed [--gc] | check | search "<query>" [--db <file>] [--limit N]
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
   const flag = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
-  try {
+  (async () => {
+    const dbPath = flag('db');
     if (cmd === 'update') {
-      console.log(JSON.stringify(updateIndex(process.cwd(), { dbPath: flag('db') }), null, 2));
+      console.log(JSON.stringify(updateIndex(process.cwd(), { dbPath }), null, 2));
     } else if (cmd === 'search' && rest[0]) {
-      for (const r of searchDocs(process.cwd(), rest[0], { dbPath: flag('db'), limit: Number(flag('limit')) || 5 })) {
+      for (const r of searchDocs(process.cwd(), rest[0], { dbPath, limit: Number(flag('limit')) || 5 })) {
         console.log(`${r.score}\t${r.path}\t${r.heading}${r.superseded ? '\t(superseded)' : ''}`);
       }
+    } else if (cmd === 'embed') {
+      const { createEmbedder } = require('./doc-embed');
+      updateIndex(process.cwd(), { dbPath });
+      const embedder = await createEmbedder();
+      try {
+        const r = await embedIndex(process.cwd(), { dbPath, embedder, gc: rest.includes('--gc'), onProgress: ({ done, of }) => console.log(`embedded ${done}/${of}`) });
+        console.log(JSON.stringify(r, null, 2));
+      } finally {
+        await embedder.close();
+      }
+    } else if (cmd === 'check') {
+      // CI: every current section has a vector in the committed file (no model needed).
+      const { readVectors, vectorsPath, MODEL } = require('./doc-vectors');
+      updateIndex(process.cwd(), { dbPath });
+      const { map, compatible } = readVectors(vectorsPath(process.cwd()), MODEL);
+      const db = openDb(process.cwd(), dbPath);
+      let hashes;
+      try { hashes = new Set(db.prepare('SELECT hash FROM sections').all().map((r) => r.hash)); } finally { db.close(); }
+      const missing = [...hashes].filter((h) => !map.has(h)).length;
+      console.log(JSON.stringify({ sections: hashes.size, vectors: map.size, missing, compatible }));
+      process.exit(missing || !compatible ? 2 : 0);
     } else {
-      console.error('usage: doc-index update | search "<query>" [--db <file>] [--limit N]');
+      console.error('usage: doc-index update | embed [--gc] | check | search "<query>" [--db <file>] [--limit N]');
       process.exit(1);
     }
-  } catch (err) {
+  })().catch((err) => {
     console.error(`doc-index failed: ${err.message}`);
     process.exit(1);
-  }
+  });
 }

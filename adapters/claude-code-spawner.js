@@ -257,11 +257,17 @@ function makeDecisionsFetcher({ root = process.cwd() } = {}) {
 // Spec seam: the task's approved PRD + design doc rendered as a budgeted prompt
 // block (decision-engine/spec-context). Never throws — a read error yields no
 // spec, which the pipeline treats as "no spec block".
-function makeSpecFetcher({ root = process.cwd(), maxChars, projects = [], reference } = {}) {
+function makeSpecFetcher({ root = process.cwd(), maxChars, projects = [], reference, search } = {}) {
   const { buildSpecForTask } = require('../decision-engine/spec-context');
   return async function fetchSpec(task) {
     try {
-      return buildSpecForTask(root, task, { projects, reference, ...(maxChars ? { maxChars } : {}) });
+      const spec = buildSpecForTask(root, task, { projects, reference, ...(maxChars ? { maxChars } : {}) });
+      if (!search || search.push === false) return spec;
+      // Sections of the repo's own docs related to the task, beyond what the spec block already carries.
+      const { relatedKnowledge } = require('../decision-engine/doc-search');
+      const exclude = [spec.prdPath, spec.designPath, spec.featureArchitecturePath, spec.bugPath].filter(Boolean);
+      const related = await relatedKnowledge(root, task, { exclude, maxItems: search.pushItems, maxChars: search.pushChars, config: { mode: search.mode, dirs: search.dirs } });
+      return related ? { ...spec, text: [spec.text, related].filter(Boolean).join('\n\n'), relatedInjected: true } : { ...spec, relatedInjected: false };
     } catch {
       return null;
     }
@@ -308,7 +314,7 @@ function makeClaudeCodeSeams({ exec, model, codexModel, codexReasoningEffort = '
     spawn: makeHarnessSpawner({ spawners: { claude: claudeSpawn, codex: codexSpawn } }),
     fetchCxpak: makeCxpakFetcher({ exec: syncExec, workDir, projects }),
     fetchDecisions: makeDecisionsFetcher({ root }),
-    fetchSpec: makeSpecFetcher({ root, projects, reference: flow.reference }),
+    fetchSpec: makeSpecFetcher({ root, projects, reference: flow.reference, search: flow.search }),
     projects,
     // The harness-component flow (.ai-sdlc/flow.yaml): pace, manifest + RED
     // oracle, HITL gate. invoke calls the published component images.

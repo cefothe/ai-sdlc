@@ -57,10 +57,10 @@ describe('score', () => {
 });
 
 describe('run', () => {
-  test('the index finds the cited spike for the task and the report formats both scopes', () => {
+  test('the index finds the cited spike for the task and the report formats both scopes', async () => {
     const db = path.join(root, '.cache', 'i.sqlite');
     updateIndex(root, { dbPath: db });
-    const out = run(root, { dbPath: db });
+    const out = await run(root, { dbPath: db });
     expect(out.cases).toBe(1);
     const fts = out.results.find((r) => r.scope === 'md' && r.system === 'fts' && r.type === 'all');
     expect(fts).toMatchObject({ n: 1, hit5: 1 });

@@ -347,3 +347,28 @@ describe('makeDecisionsFetcher returns the relevance partition', () => {
     }
   });
 });
+
+describe('makeSpecFetcher — related knowledge push', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const nodePath = require('path');
+  const { closeServices } = require('../../../decision-engine/doc-search');
+
+  test('appends RELATED KNOWLEDGE from the repo docs when search is configured, and reports it', async () => {
+    const root = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'fetchspec-'));
+    try {
+      fs.mkdirSync(nodePath.join(root, 'docs', 'spikes'), { recursive: true });
+      fs.writeFileSync(nodePath.join(root, 'docs', 'spikes', 'kalshi-candle-cost.md'), '# Spike\n\n## Result\nEvery Kalshi candlesticks request answered x-ratelimit-cost 50 so the limiter spends 50 tokens.\n');
+      const { makeSpecFetcher } = require('../../../adapters/claude-code-spawner');
+      const task = { frontmatter: { title: 'Throttle Kalshi candlesticks by token cost' }, body: 'Candle requests cost tokens.', acceptanceCriteria: [] };
+      const withSearch = await makeSpecFetcher({ root, search: { mode: 'keyword', push: true } })(task);
+      expect(withSearch.relatedInjected).toBe(true);
+      expect(withSearch.text).toMatch(/RELATED KNOWLEDGE[\s\S]*kalshi-candle-cost\.md/);
+      const off = await makeSpecFetcher({ root, search: { mode: 'keyword', push: false } })(task);
+      expect(off.text).toBeNull();
+    } finally {
+      await closeServices();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

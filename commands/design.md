@@ -36,6 +36,16 @@ Feature is `$1` (its PRD is `docs/prd/$1.md`).
    `<subproject>/docs/architecture/overview.md`. If the PRD isn't approved, stop — design follows
    an approved PRD, not a draft.
 
+1a-0. **Search what this repo already knows (MCP step `docs_search`).** Before any research
+   outside, ask the repo: call `docs_search` (ai-sdlc-context) with the feature in your own words
+   **and** the identifiers you know (endpoints, field names, venue names, DEC ids) — once for the
+   problem, once per acceptance criterion, once per external call the design will make. Open the
+   hits that apply with `docs_read {path, heading}`. Results marked SUPERSEDED are history, not
+   the current decision. What you find goes into the design: sibling implementations into **Prior
+   art** (internal rows), probed facts into **External contracts**, standing decisions into
+   **Decisions**; a hit that contradicts the PRD or an earlier ADR is raised with the operator, never
+   silently reconciled.
+
 1a. **Research the precedent BEFORE proposing — how is this already solved?** Do this
    before any architect proposes a way; the NautilusTrader comparison that found five
    order-path bugs ran 15 days *after* the order-execution design shipped. Two searches:
