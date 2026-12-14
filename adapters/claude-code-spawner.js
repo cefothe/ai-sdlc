@@ -205,7 +205,7 @@ function splitTokens(tokens, n) {
   return String(Math.max(1500, Math.floor(total / n)));
 }
 
-function makeCxpakFetcher({ exec = defaultExec, workDir = process.cwd(), tokens = '6k', projects = [] } = {}) {
+function makeCxpakFetcher({ exec = defaultExec, workDir = process.cwd(), tokens = '6k', projects = [], root } = {}) {
   const run = (args) => {
     let text = '';
     try {
@@ -219,7 +219,14 @@ function makeCxpakFetcher({ exec = defaultExec, workDir = process.cwd(), tokens 
   };
   return async function fetchCxpak(task) {
     const fm = (task && task.frontmatter) || {};
-    const touched = projectsForPaths(projects, [...(fm.references || []), ...(fm.refs || [])]).slice(0, MAX_SCOPED_PROJECTS);
+    let touched = projectsForPaths(projects, [...(fm.references || []), ...(fm.refs || [])]).slice(0, MAX_SCOPED_PROJECTS);
+    // No declared monorepo projects: scope to the directories the task's code references belong to
+    // (architecture components), instead of a whole-repo overview that is the same for every task.
+    let derived = false;
+    if (!touched.length && root) {
+      touched = require('../decision-engine/cxpak-scope').scopesForTask(root, task);
+      derived = touched.length > 0;
+    }
     const title = fm.title;
     const header = title
       ? `Structured context (cxpak overview) — read before implementing "${title}":`
@@ -231,9 +238,18 @@ function makeCxpakFetcher({ exec = defaultExec, workDir = process.cwd(), tokens 
     const budget = splitTokens(tokens, touched.length);
     const parts = touched.map((p) => {
       const text = run(['overview', '--tokens', budget, '--workspace', p.path, '.']);
-      return text ? `### Subproject ${p.name} (${p.path})\n\n${text}` : null;
+      return text ? `### ${derived ? 'Scope' : 'Subproject'} ${p.name} (${p.path})\n\n${text}` : null;
     }).filter(Boolean);
-    return parts.length ? `${header}\n\n${parts.join('\n\n')}` : null;
+    if (parts.length) {
+      const note = derived ? `\n(Scoped to the directories this task's code references belong to: ${touched.map((p) => p.path).join(', ')}. Anything else in the repo is outside this overview — use architecture_lookup and docs_search.)` : '';
+      return `${header}${note}\n\n${parts.join('\n\n')}`;
+    }
+    // Every scoped call failed (cold index, timeout): fall back to the whole-repo overview rather than nothing.
+    if (derived) {
+      const text = run(['overview', '--tokens', tokens]);
+      return text ? `${header}\n\n${text}` : null;
+    }
+    return null;
   };
 }
 
@@ -312,7 +328,7 @@ function makeClaudeCodeSeams({ exec, model, codexModel, codexReasoningEffort = '
     runner: makeGitRunner({ exec: syncExec }),
     gh: makeGhRunner({ exec: syncExec }),
     spawn: makeHarnessSpawner({ spawners: { claude: claudeSpawn, codex: codexSpawn } }),
-    fetchCxpak: makeCxpakFetcher({ exec: syncExec, workDir, projects }),
+    fetchCxpak: makeCxpakFetcher({ exec: syncExec, workDir, projects, root }),
     fetchDecisions: makeDecisionsFetcher({ root }),
     fetchSpec: makeSpecFetcher({ root, projects, reference: flow.reference, search: flow.search }),
     projects,

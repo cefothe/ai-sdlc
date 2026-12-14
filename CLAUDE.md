@@ -241,6 +241,16 @@ The ground truth is citations, which favour lexical overlap, so paraphrase gains
 | Push: RELATED KNOWLEDGE block (top sections not already in the spec) appended by `makeSpecFetcher` when `search.push` | `adapters/claude-code-spawner.js`, `doc-search.js` |
 | Flow steps: `new.md` 1a, `design.md` 1a-0, `execute.md` 4-pre, `bug.md` 2b; maintenance `commands/index.md` | `commands/` |
 
+## cxpak in the pipeline (what was measured on premia_v3)
+
+cxpak is the local Homebrew binary (`cxpak serve --mcp .` from the plugin's `.mcp.json`, one process per session), not a docker image; only commitward/slicr run as docker components.
+
+| Finding (premia_v3: 25M tokens, 5,862 files) | Consequence |
+|---|---|
+| `cxpak overview --tokens 6k` is the same for every task: 13 files, 12 in matcher/scripts/docs, none under `internal/trading`; `--focus` changed nothing, `--workspace <dir>` listed only that directory (13 s vs 37 s cold) | `makeCxpakFetcher` now derives `--workspace` scopes from the task's code references snapped to architecture-component directories (`decision-engine/cxpak-scope.js`, max 3, budget split, whole-repo fallback); declared monorepo projects still win. 99 of 101 premia tasks get a scope |
+| cxpak 3.1.3's dependency graph held 377 nodes (256 SQL, 103 Python, 10 Rust, 5 Go tests) and no Go source file — a minimal two-package Go module also produced no nodes (latest stable is 3.8.1, not yet tested) | `trace` / blast-radius cannot be relied on for Go on 3.1.3; scoping uses the architecture overview, not the graph |
+| 9 of 814 sessions called cxpak MCP tools (26 calls, 3 failed on missing required args) | the implementer prompt now names the tools with their required arguments |
+
 ## Context on demand, conformance, monorepo
 
 - **Pull context (MCP):** `mcp/context-server.js` (dependency-free stdio MCP, registered as
