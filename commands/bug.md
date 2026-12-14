@@ -32,6 +32,10 @@ GREEN), reviewers check the fix against it, and the HITL gate still applies.
    so and hand off to `/ai-sdlc:new` instead. If it duplicates an open bug report in
    `docs/bugs/`, link to it and stop.
 
+2b. **Search the repo's memory.** `docs_search` the symptom and the component: an earlier bug
+   report, spike or ADR on the same ground changes the diagnosis (and a defect that "came back"
+   is a Process miss, class `precedent-ignored` or `regression`).
+
 3. **Triage (read-only investigation).** Dispatch `debugger` (and `error-detective`
    for log/stack-trace evidence) via the **Task tool** with the raw report. They:
    - locate the suspected cause (files/functions) using `cxpak_graph` (`trace` /

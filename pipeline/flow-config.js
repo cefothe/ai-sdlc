@@ -39,6 +39,8 @@ const DEFAULTS = {
   metrics: { owners: {} },         // delivery-metric → owner who acts when it goes red
   // Recorded evidence about outside systems (spikes, probes, validation, guides) injected into the spec block.
   reference: { dirs: REFERENCE_DEFAULTS.dirs, maxDocs: REFERENCE_DEFAULTS.maxDocs, maxChars: REFERENCE_DEFAULTS.maxChars },
+  // Documentation search (docs_search / docs_read, RELATED KNOWLEDGE). keyword (default) | hybrid | auto (hybrid when the local embedder and committed vectors exist, else keyword). Measured on premia_v3, hybrid did not clearly beat keyword — see CLAUDE.md.
+  search: { mode: 'keyword', dirs: ['docs', '.ai-sdlc/_decisions'], push: true, pushItems: 5, pushChars: 6000 },
   monorepo: {
     projects: [],            // [path | {name, path}] — empty = detect from workspace manifests
     autoDetect: true,

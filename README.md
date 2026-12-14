@@ -38,6 +38,9 @@ whole pipeline in a few seconds.
 - [Install in your Claude Code](#install-in-your-claude-code)
 - [End-to-end lifecycle](#end-to-end-lifecycle)
 - [Governed context: product, architecture, spec](#governed-context-product-architecture-spec)
+- [Evidence before design](#evidence-before-design)
+- [Documentation search](#documentation-search)
+- [cxpak in the pipeline](#cxpak-in-the-pipeline)
 - [Speed contract](#speed-contract)
 - [Harness components and the HITL gate](#harness-components-and-the-hitl-gate)
 - [Bugs and migration](#bugs-and-migration)
@@ -250,8 +253,11 @@ the stages that need it.
 - **Diagrams are enforced**, drawn by each doc's author with the `mermaid-diagrams` skill
   (`node decision-engine/mermaid.js <doc> --require component,sequence,er` checks one doc).
 - **Pull, not only push:** the `ai-sdlc-context` MCP server (`mcp/context-server.js`) serves
-  `architecture_lookup`, `architecture_contracts`, `product_lookup`, `spec_lookup` and
-  `decision_lookup` and `reference_lookup` (recorded spikes, probes and guides), `lessons_lookup` (rules past bugs taught) to every agent mid-task; cxpak gives token-budgeted code context.
+  `architecture_lookup`, `architecture_contracts`, `product_lookup`, `spec_lookup`,
+  `decision_lookup`, `reference_lookup` (recorded spikes, probes and guides), `lessons_lookup`
+  (rules past bugs taught) and `docs_search` / `docs_read` (search every section of the repo's
+  docs, see [Documentation search](#documentation-search)) to every agent mid-task; cxpak gives
+  token-budgeted code context.
 - **Kept current:** a PRD adds new personas/terms/baselines to the product context; a design
   that adds a component (`New component: <name>`) must list it in the overview with its own
   component doc; a design needs its feature architecture and may change only the components it
@@ -259,6 +265,87 @@ the stages that need it.
   `architecture-conformance.js` checks the real diff against the declared components and contracts.
 - **Monorepo:** each subproject may carry its own overview; cxpak and the slices are scoped
   per touched subproject.
+
+## Evidence before design
+
+Why this exists: an audit of a real project (premia_v3, 129 tasks in 73 days) found about
+15 of 40 confirmed bugs were *assumptions about outside systems nobody probed* (a candle call
+that costs 50 tokens, not 10; a close-time field read from the wrong key; a vendor column that
+turned null), research on how similar problems are solved ran 15 days **after** the build, and
+spikes, guides and bug lessons never reached the agents. Version 2.9.0 turns those into gates.
+Every check below applies to documents that opt in with `designStyle` / `interviewStyle` /
+`bugStyle: v2` (the templates scaffold it); older documents get an advisory, nothing breaks.
+
+| Gate | What it requires | Where |
+|---|---|---|
+| **External contracts** (design) | One table row per call to a system you do not own: auth, rate limit **and cost**, pagination, nullable/optional fields, errors, and a `Verified` cell with a date and evidence (probe, sample, fixture). A spike-only row is advisory ("provisional"); `assumed` / `TBD` blocks. Required when frontmatter says `externalContracts: required`, a label is integration/api/external/webhook, or the text names a third-party / venue API / webhook; `externalContracts: none` opts out | `decision-engine/external-contracts.js` |
+| **Discovery interview** (PRD) | The operator's recorded answers (Question / Answer / Answered by / Date): who is hurt today and what it costs, what success is worth, why now, what else could solve it, and for integrations the outside systems depended on. Answers >= 20 chars and attributed to a person, never an agent | `prd-interview.js`, `prd-gate.js` |
+| **Design interview** (design) | Why this is built, alternatives and why they lost, what a failure costs, what we or others already built (precedent), and for integrations the assumed outside behaviour | `design-interview.js`, `interview-gate.js` |
+| **Prior art** (design) | Researched *before* the way is chosen: >= 2 external precedents (URL or recorded doc) and >= 1 internal sibling implementation (a repo path that must exist), each with **what we take and what we reject and why**; or a `No … precedent: searched …` line. `priorArt: none` opts out | `prior-art.js` |
+| **Plan HOW checks** (analyze gate) | The plan names every AC (`AC1..ACn`), every external call from the External contracts table and every internal precedent, and carries an `## Operator confirmations` row (by a person) for each call that is unverified or spike-only | `analyze-gate.js` (`planHowChecks`) |
+| **Stop on a contradicted assumption** (implementer) | The prompt says: code to the External contracts row; when the real endpoint disagrees, do not code around it. The implementer returns `contradictions[] = {call, expected, observed, evidence}`; the run halts (`abortedAt: implement`) for a human | `pipeline/steps.js`, `pipeline/execute.js` |
+| **Reference docs** | `docs/spikes`, `docs/guides`, `docs/validation` reach the spec block when the task cites a doc by path or the doc declares matching `topics:` frontmatter; name-only matches are one "possibly related" line (measured about half right, so not pushed in full) | `reference-docs.js` |
+| **Lessons ledger** (bug) | A `bugStyle: v2` report has a **Process miss**: class (assumption-unverified, precedent-ignored, requirement-gap, test-gap, environment, regression, other), why the process missed it, one lesson, what it applies to. Confirmed lessons are appended to the spec of matching tasks as `LESSONS FROM PAST BUGS` and served by `lessons_lookup`; `node decision-engine/lessons-ledger.js --summary` counts them per class | `lessons-ledger.js`, `bug-gate.js` |
+
+The flow steps that ask the operator (always via `AskUserQuestion`, never answered by an agent):
+`new.md` 4a-bis (discovery interview), `design.md` 1a (prior art), 1b (external contracts) and 3d
+(design interview), `execute.md` 4b-bis (operator confirmations), `bug.md` 4a (process miss).
+
+**Limits, stated plainly.** The gates check that evidence is present and shaped right, not that
+the research was good: a date and the word "probe" pass without a probe having run, and a name in
+"Answered by" proves nothing about who answered. They help the venue-assumption bugs, not
+internal-logic, performance or flaky-test bugs.
+
+---
+
+## Documentation search
+
+One section-level index of the repo's own docs (PRDs, designs, ADRs, bug reports, spikes,
+guides, plans, architecture) replaces per-module matchers.
+
+| Piece | What it is |
+|---|---|
+| Index (`decision-engine/doc-index.js`) | Markdown and ADR yaml chunked by heading into SQLite FTS5 (`node:sqlite`). BM25 over title / heading / body / **identifiers** (`closed_time`, `x-ratelimit-cost`, `/candlesticks`, DEC ids, weighted highest). Superseded docs are demoted and flagged. A local cache at `.ai-sdlc/index/docs.sqlite` that ignores itself in git |
+| Always fresh | Before every search the index checks each file's size and mtime (a stat pass, ~20 ms at 1,100 docs) and re-chunks only what changed by content hash. **No reindex step belongs in any ticket or design flow** |
+| MCP tools (`mcp/context-server.js`) | `docs_search {query, kinds?, limit?}` returns ranked sections (path, heading, status, snippet; `SUPERSEDED` marked); `docs_read {path, heading?}` reads one doc or one section. Async tools answer with a promise |
+| Pushed into the spec | `makeSpecFetcher` appends a `RELATED KNOWLEDGE` block: top matching sections the spec does not already carry (`flow.yaml` `search.push`, `pushItems`, `pushChars`) |
+| Flow steps | `new.md` 1a, `design.md` 1a-0, `execute.md` 4-pre, `bug.md` 2b; `/ai-sdlc:index` for maintenance |
+| Optional vectors | Pinned local model (bge-small-en-v1.5, int8) via transformers.js, installed on demand outside the package dependencies (`node decision-engine/doc-embed.js install`, ~0.5 GB, nothing leaves the machine). One JSONL line per section keyed by content hash under `.ai-sdlc/index/vectors/` (committed, sorted, merge-friendly); hybrid ranking fuses keyword and vector by reciprocal rank. `doc-index.js embed [--gc]` and `check` (CI) maintain it |
+
+**Measured on premia_v3** (1,103 docs, 13,452 sections, 338 cases harvested from what tasks,
+bugs and designs cite, with the citations removed from the query; `node measurement/retrieval-eval.js <repo> [--embeddings]`):
+
+| Case (markdown only) | n | 2.9.0 matching, top-5 hit | Keyword search, top-5 hit | Keyword + vectors, top-5 hit |
+|---|---|---|---|---|
+| All | 320 | 40% | **82%** | 82% |
+| Tasks | 257 | 46% | 94% | 95% |
+| Bugs | 36 | 22% | 39% | 39% |
+| Designs | 27 | 7% | 30% | 15% |
+
+Keyword search roughly doubles accuracy (MRR 0.27 -> 0.59; build 1.5-2.2 s, query ~50 ms).
+**Vectors did not earn their place there**: 0-3 points better on tasks, worse on markdown-only
+design queries, re-weighting the fusion did not help, embedding 13k sections took 7 minutes and
+queries cost ~170 ms. So `search.mode` defaults to `keyword`; `hybrid` / `auto` is opt-in. The
+ground truth is citations, which favour matching words, so paraphrase gains are unmeasured.
+Bug and design queries stay weak either way: retrieval is not what limits them.
+
+---
+
+## cxpak in the pipeline
+
+cxpak is the local Homebrew binary (`cxpak serve --mcp .` from the plugin's `.mcp.json`, one
+process per Claude session), **not** a docker image: only commitward and slicr run as docker
+components. What was measured on premia_v3 (25M tokens, 5,862 files) and what changed:
+
+| Finding | Change |
+|---|---|
+| `cxpak overview --tokens 6k` was identical for every task: 13 files, 12 in `matcher/`, `scripts/`, `docs/`, none under `internal/trading`; `--focus` changed nothing; `--workspace <dir>` listed only that directory (13 s vs 37 s cold) | `makeCxpakFetcher` derives `--workspace` scopes from the task's code references snapped to the architecture overview's component directories (`decision-engine/cxpak-scope.js`: max 3, budget split, whole-repo fallback; declared monorepo projects still win). 99 of premia's 101 open tasks get a scope |
+| cxpak 3.1.3's dependency graph held 377 nodes (256 SQL, 103 Python, 10 Rust, 5 Go tests) and no Go source file; a minimal two-package Go module also gave none (3.8.1 is the latest stable, not yet tested) | trace / blast radius cannot be relied on for Go on 3.1.3; scoping uses the architecture overview, not the graph |
+| 9 of 814 sessions called cxpak MCP tools (26 calls, 3 failed on missing required arguments) | the implementer prompt names the tools with their required arguments (`cxpak_graph` `trace` needs `target`, `cxpak_context` `search` needs `pattern`) and warns off `cxpak_context` op `context` |
+
+Open: cold CLI calls still take 13-37 s (caching by commit is not built); file order inside a scope looks alphabetical, probably because the Go graph is empty.
+
+---
 
 ## Speed contract
 
@@ -695,6 +782,10 @@ Capture must be safe to retry; a duplicate capture returns the original result.
 | `node decision-engine/component-docs.js <doc>` | Gate one component doc |
 | `node decision-engine/feature-architecture.js <doc> \| --matrix` | Gate one feature architecture / print the feature × component matrix |
 | `node decision-engine/mermaid.js <doc> --require component,sequence,er` | List a doc's diagrams; fail if a required kind is missing |
+| `node decision-engine/doc-index.js update\|embed [--gc]\|check\|search "<q>"` | Documentation index: refresh (automatic anyway), embed vectors, CI check, search |
+| `node decision-engine/doc-embed.js install` | One-time local embedding runtime + model (optional, only for hybrid search) |
+| `node measurement/retrieval-eval.js <repo> [--embeddings]` | Measure retrieval quality from a repo's own citations |
+| `node decision-engine/lessons-ledger.js [--summary]` | List the lessons bug reports taught, or count them per class |
 | `node decision-engine/task-order.js --waves` | Tasks that can run in parallel |
 | `node decision-engine/migrate.js [--apply]` | Migration report / structural fixes |
 | `/ai-sdlc:init [dir] [--workspace]` | Scaffold `.ai-sdlc/` + backlog (wraps `npm run init`) |
@@ -704,6 +795,7 @@ Capture must be safe to retry; a duplicate capture returns the original result.
 | `/ai-sdlc:bug "<title>"` | Bug report → fix task |
 | `/ai-sdlc:execute <task-id>` | Run a task through the full pipeline |
 | `/ai-sdlc:review [base]` | Standalone cross-harness review team |
+| `/ai-sdlc:index` | Build/refresh the documentation index and committed vectors |
 | `/ai-sdlc:migrate`, `/ai-sdlc:metrics`, `/ai-sdlc:evals`, `/ai-sdlc:maintain`, `/ai-sdlc:lessons` | Migration, metrics, evals, maintain loop, lessons |
 
 ---
@@ -714,21 +806,25 @@ Capture must be safe to retry; a duplicate capture returns the original result.
 spec/schemas/          # 13 JSON-Schema resources (Pipeline, DorConfig, QualityGate,
                        #   Workspace, CapabilityMap, Decision, attestation-envelope …)
 spec/validate-schemas.js
-decision-engine/       # gates (dor, prd, design, bug, dod, hitl), context (product,
-                       #   architecture, component-docs, spec-context, context-lookup),
-                       #   decisions, pace, mermaid, migrate, task-order, control-bands
+decision-engine/       # gates (dor, prd, design, bug, dod, hitl, external-contracts, prior-art,
+                       #   interviews), context (product, architecture, component-docs,
+                       #   spec-context, context-lookup, reference-docs, lessons-ledger),
+                       #   doc-index/doc-search/doc-vectors/doc-embed (documentation search),
+                       #   cxpak-scope, decisions, pace, mermaid, migrate, task-order, control-bands
 pipeline/              # steps, execute, capabilities, manifest, node-executor,
                        #   plan-artifact, validation-report, maintain, flow-config
-mcp/                   # ai-sdlc-context MCP server (architecture/product/spec/decision lookups)
+mcp/                   # ai-sdlc-context MCP server (architecture/product/spec/decision/reference/
+                       #   lessons lookups, docs_search, docs_read)
 quality-gate/          # promise-gate (advisory promise signal)
 attestation/           # ed25519 + Merkle v6 cross-harness attestation
 workspace/             # multi-repo loader + cross-repo dep graph
 init/                  # brownfield init + config stubs
 adapters/              # claude-code-spawner (binds seams to claude/git/gh)
-measurement/           # convergence-gate + the statistical A/B harness (mt-executor)
+measurement/           # convergence-gate, the statistical A/B harness (mt-executor),
+                       #   retrieval-eval (documentation search quality)
 promise/ hooks/ contexts/   # kept strengths: promise verification, hooks, tech guides
 commands/              # /ai-sdlc:init, architecture, new, design, bug, execute, review,
-                       #   validate, migrate, metrics, evals, maintain, lessons (+ qa/)
+                       #   validate, migrate, metrics, evals, maintain, lessons, index (+ qa/)
 agents/ skills/        # specialized agents; skills (code-*, qa-*, mermaid-diagrams, …)
 rules/                 # context-protocol.md, synced into every agent and skill
 .ai-sdlc/              # config-as-data: dor-config, quality-gate, capabilities,

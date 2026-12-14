@@ -155,4 +155,4 @@ function decisionLookup(root, { id } = {}) {
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { architectureLookup, architectureContracts, productLookup, specLookup, decisionLookup, referenceLookup: (root, args, opts = {}) => require('./reference-docs').referenceLookup(root, args, opts.reference), lessonsLookup: (root, args) => require('./lessons-ledger').lessonsLookup(root, args) };
+module.exports = { architectureLookup, architectureContracts, productLookup, specLookup, decisionLookup, referenceLookup: (root, args, opts = {}) => require('./reference-docs').referenceLookup(root, args, opts.reference), lessonsLookup: (root, args) => require('./lessons-ledger').lessonsLookup(root, args), docsSearch: (root, args, opts = {}) => require('./doc-search').docsSearch(root, args, opts.search), docsRead: (root, args, opts = {}) => require('./doc-search').docsRead(root, args, opts.search) };

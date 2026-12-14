@@ -58,6 +58,18 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Venue, component or topic terms' } } },
     run: (root, args) => lookup.lessonsLookup(root, args),
   },
+  {
+    name: 'docs_search',
+    description: 'Search every section of this repo\'s own documentation — PRDs, designs, ADRs, bug reports, spikes, guides, plans, architecture — and get the best sections with path, heading, status and a snippet. Describe the problem in your own words AND include identifiers you know (field names, endpoints, DEC ids): they rank highest. Results marked SUPERSEDED are history. Call it BEFORE designing, planning or coding something that may have been solved, decided or probed before; open a hit with docs_read.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'The problem in your own words plus any identifiers' }, kinds: { type: 'array', items: { type: 'string' }, description: 'Limit to doc kinds: adr, bugs, design, prd, spikes, guides, validation, plans, architecture' }, limit: { type: 'number', description: 'Results, 1-10 (default 5)' } }, required: ['query'] },
+    run: (root, args, opts) => lookup.docsSearch(root, args, opts),
+  },
+  {
+    name: 'docs_read',
+    description: 'Read an indexed doc, or only its sections whose heading contains `heading`, using a path from a docs_search result. Cheaper than opening a whole large guide.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Repo-relative path from a docs_search result' }, heading: { type: 'string', description: 'Part of a section heading to narrow to' } }, required: ['path'] },
+    run: (root, args, opts) => lookup.docsRead(root, args, opts),
+  },
 ];
 
 function projectsFor(root) {
@@ -66,6 +78,15 @@ function projectsFor(root) {
     return detectProjects(root, { declared: flow.monorepo.projects, autoDetect: flow.monorepo.autoDetect });
   } catch {
     return [];
+  }
+}
+
+function searchFor(root) {
+  try {
+    const { mode, dirs } = loadFlowConfig(root).search;
+    return { mode: process.env.AI_SDLC_DOCS_MODE || mode, dirs };
+  } catch {
+    return {};
   }
 }
 
@@ -93,11 +114,14 @@ function handle(message, root) {
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name);
       if (!tool) return fail(-32602, `unknown tool ${params.name}`);
+      const failed = (err) => reply({ content: [{ type: 'text', text: `lookup failed: ${err.message}` }], isError: true });
       try {
-        const text = tool.run(root, params.arguments || {}, { projects: projectsFor(root), reference: referenceFor(root) });
-        return reply({ content: [{ type: 'text', text }] });
+        const out = tool.run(root, params.arguments || {}, { projects: projectsFor(root), reference: referenceFor(root), search: searchFor(root) });
+        // Searching may load a model: async tools answer with a promise of the response.
+        if (out && typeof out.then === 'function') return out.then((text) => reply({ content: [{ type: 'text', text }] }), failed);
+        return reply({ content: [{ type: 'text', text: out }] });
       } catch (err) {
-        return reply({ content: [{ type: 'text', text: `lookup failed: ${err.message}` }], isError: true });
+        return failed(err);
       }
     }
     default:
@@ -115,8 +139,9 @@ function serve(root, { input = process.stdin, output = process.stdout } = {}) {
     } catch (err) {
       response = { jsonrpc: '2.0', id: null, error: { code: -32700, message: `parse error: ${err.message}` } };
     }
-    if (response) output.write(`${JSON.stringify(response)}\n`);
+    Promise.resolve(response).then((r) => { if (r) output.write(`${JSON.stringify(r)}\n`); });
   });
+  rl.on('close', () => { require('../decision-engine/doc-search').closeServices().catch(() => {}); });
   return rl;
 }
 
